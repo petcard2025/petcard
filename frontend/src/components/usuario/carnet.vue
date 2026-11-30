@@ -223,11 +223,11 @@ async function cargarCitasMascota() {
 
 watch(selectedId, cargarCitasMascota)
 
-// Se actualiza sola si agendas/cancelas una cita (cada 10 s y al volver a la pestaña)
+// Se actualiza sola si agendas/cancelas una cita (cada 30 s solo con la pestaña visible, y al volver a ella)
 let temporizadorCitas = null
 const refrescarCitasAlVolver = () => { if (!document.hidden) cargarCitasMascota() }
 onMounted(() => {
-  temporizadorCitas = setInterval(cargarCitasMascota, 10000)
+  temporizadorCitas = setInterval(refrescarCitasAlVolver, 30000)
   document.addEventListener('visibilitychange', refrescarCitasAlVolver)
 })
 onUnmounted(() => {

@@ -55,7 +55,7 @@ const { usuarioLogueado, isAuthenticated, cerrarSesion, irALogin, irARegistro } 
 
         <div class="servicio-card card">
           <div class="servicio-img-wrap">
-            <img src="https://images.unsplash.com/photo-1628009368231-7bb7cfcb0def?w=400&q=80" alt="Consulta General"/>
+            <img src="https://images.unsplash.com/photo-1628009368231-7bb7cfcb0def?w=400&q=70&auto=format" alt="Consulta General" loading="lazy" decoding="async" />
             <span class="servicio-badge blue">
               <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             </span>
@@ -72,7 +72,7 @@ const { usuarioLogueado, isAuthenticated, cerrarSesion, irALogin, irARegistro } 
 
         <div class="servicio-card card">
           <div class="servicio-img-wrap">
-            <img src="https://images.unsplash.com/photo-1606425271394-c3ca9aa1fc06?w=400&q=80" alt="Vacunación"/>
+            <img src="https://images.unsplash.com/photo-1606425271394-c3ca9aa1fc06?w=400&q=70&auto=format" alt="Vacunación" loading="lazy" decoding="async" />
             <span class="servicio-badge green">
               <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </span>
@@ -89,7 +89,7 @@ const { usuarioLogueado, isAuthenticated, cerrarSesion, irALogin, irARegistro } 
 
         <div class="servicio-card card">
           <div class="servicio-img-wrap">
-            <img src="https://images.unsplash.com/photo-1559757148-5c350d0d3c56?w=400&q=80" alt="Cirugías"/>
+            <img src="https://images.unsplash.com/photo-1559757148-5c350d0d3c56?w=400&q=70&auto=format" alt="Cirugías" loading="lazy" decoding="async" />
             <span class="servicio-badge purple">
               <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14.5 10c-.83 0-1.5-.67-1.5-1.5v-5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5z"/></svg>
             </span>
@@ -107,7 +107,7 @@ const { usuarioLogueado, isAuthenticated, cerrarSesion, irALogin, irARegistro } 
 
         <div class="servicio-card card">
           <div class="servicio-img-wrap">
-            <img src="https://images.unsplash.com/photo-1587300003388-59208cc962cb?w=400&q=80" alt="Desparasitación"/>
+            <img src="https://images.unsplash.com/photo-1587300003388-59208cc962cb?w=400&q=70&auto=format" alt="Desparasitación" loading="lazy" decoding="async" />
             <span class="servicio-badge amber">
               <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>
             </span>
@@ -124,7 +124,7 @@ const { usuarioLogueado, isAuthenticated, cerrarSesion, irALogin, irARegistro } 
 
         <div class="servicio-card card">
           <div class="servicio-img-wrap">
-            <img src="https://images.unsplash.com/photo-1559757175-5700dde675bc?w=400&q=80" alt="Odontología"/>
+            <img src="https://images.unsplash.com/photo-1559757175-5700dde675bc?w=400&q=70&auto=format" alt="Odontología" loading="lazy" decoding="async" />
             <span class="servicio-badge pink">
               <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2a5 5 0 015 5v3a5 5 0 01-10 0V7a5 5 0 015-5z"/></svg>
             </span>

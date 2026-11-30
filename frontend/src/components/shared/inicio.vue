@@ -308,7 +308,7 @@ onMounted(async () => {
 /* ── HERO ── */
 .hero-inicio {
   background: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.55)),
-              url('https://images.unsplash.com/photo-1587300003388-59208cc962cb?w=1200&q=80') center/cover no-repeat;
+              url('https://images.unsplash.com/photo-1587300003388-59208cc962cb?w=1200&q=70&auto=format') center/cover no-repeat;
   min-height: 260px;
   display: flex;
   align-items: center;

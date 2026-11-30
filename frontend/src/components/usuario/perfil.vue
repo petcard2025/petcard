@@ -228,13 +228,13 @@ const cargarEstadisticas = async () => {
 }
 
 // Actualización automática: si se agenda/cancela una cita (o cambia algo) mientras
-// esta pantalla está abierta, los números se refrescan solos cada 10 s y al volver a la pestaña.
+// esta pantalla está abierta, los números se refrescan solos cada 30 s (solo con la pestaña visible) y al volver a ella.
 let temporizadorStats = null
 const refrescarStatsAlVolver = () => { if (!document.hidden) cargarEstadisticas() }
 
 onMounted(() => {
   cargarEstadisticas()
-  temporizadorStats = setInterval(cargarEstadisticas, 10000)
+  temporizadorStats = setInterval(refrescarStatsAlVolver, 30000)
   document.addEventListener('visibilitychange', refrescarStatsAlVolver)
   window.addEventListener('focus', cargarEstadisticas)
 })

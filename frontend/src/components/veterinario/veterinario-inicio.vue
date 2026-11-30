@@ -1,5 +1,5 @@
 <script setup>
-import AppFooter from '../shared/AppFooter.vue'
+import AppFooter from '../shared/appfooter.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useAuth } from '../../composables/useAuth'
 import { API_URL } from '../../api.js'
