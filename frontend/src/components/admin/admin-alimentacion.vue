@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import AdminLayout from './AdminLayout.vue'
 
-const API = 'https://localhost:3001/api'
+import { API_URL as API } from '../../api.js'
 const headersAuth = () => ({ Authorization: `Bearer ${localStorage.getItem('petcard_token')}` })
 
 const busqueda = ref('')

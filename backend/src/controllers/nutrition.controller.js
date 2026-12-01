@@ -7,7 +7,7 @@ async function getNutritionPlans(req, res) {
   let sql = `SELECT pa.*, m.Nombre AS Nombre_mascota, s.Nombre AS Nombre_servicio
      FROM planalimentacion pa
      JOIN mascota m ON pa.ID_mascota = m.ID_mascota
-     JOIN servicio s ON pa.ID_servicio = s.ID_servicio`
+     LEFT JOIN servicio s ON pa.ID_servicio = s.ID_servicio`
   const params = []
   
   // Si es veterinario, filtrar por mascotas que atendio
