@@ -4,6 +4,11 @@ import fs from 'fs';
 
 export default defineConfig({
   plugins: [vue()],
+  define: {
+    'import.meta.env': JSON.stringify({
+      VITE_API_URL: 'http://localhost:3001/api'
+    })
+  },
   server: {
     host: 'localhost',
     port: 5173,
