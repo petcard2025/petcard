@@ -2,12 +2,10 @@ const express = require('express')
 const { Pool, types } = require('pg')
 const cors = require('cors')
 const bcrypt = require('bcrypt')
-const crypto = require('crypto')
 const twilio = require('twilio')
 const jwt = require('jsonwebtoken')
 const https = require('https')
 const fs = require('fs')
-const path = require('path')
 const rateLimit = require('express-rate-limit')
 require('dotenv').config()
 
@@ -20,7 +18,6 @@ if (!process.env.JWT_SECRET) {
   console.error('Agrega JWT_SECRET=<secreto-largo-y-aleatorio> en tu archivo .env')
   process.exit(1)
 }
-//
 const JWT_SECRET = process.env.JWT_SECRET
 
 // =============================================================
@@ -46,6 +43,13 @@ function verifyAdmin(req, res, next) {
     return res.status(403).json({ error: 'Acceso denegado. Se requieren permisos de administrador.' })
   }
   next()
+}
+
+// El registro publico solo permite clientes; cualquier otro rol lo crea un administrador
+function protegerRolPrivilegiado(req, res, next) {
+  const rol = req.body && req.body.Rol
+  if (!rol || rol === 'cliente') return next()
+  verifyToken(req, res, () => verifyAdmin(req, res, next))
 }
 
 // ── Middleware: carga ID_veterinario y Especialidad del usuario logueado (si es veterinario) ──
@@ -136,12 +140,8 @@ const twilioClient = twilio(
 )
 
 function normalizarTelefono(telefono) {
-  let num = telefono.toString().replace(/[\s\-().]/g, '')
-  if (num.startsWith('+57')) {
-    const digitos = num.slice(3)
-    if (digitos.length === 10) return num
-    return num
-  }
+  const num = telefono.toString().replace(/[\s\-().]/g, '')
+  if (num.startsWith('+57')) return num
   if (num.startsWith('57') && num.length === 12) return '+' + num
   if (num.length === 10) return '+57' + num
   if (num.startsWith('0') && num.length === 11) return '+57' + num.slice(1)
@@ -166,35 +166,12 @@ async function enviarSMS(telefono, mensaje) {
   }
 }
 
-async function crearNotificacionAutomatica(ID_usuario, mensaje, tipo, canal = 'Sistema') {
-  return new Promise((resolve) => {
-    db.query(
-      'INSERT INTO notificacion (ID_usuario, ID_sistemaCorreo, Mensaje, Tipo, Canal, Fecha_envio) VALUES (?,?,?,?,?,NOW())',
-      [ID_usuario, 1, mensaje, tipo, canal],
-      async (err, result) => {
-        if (err) {
-          console.error('Error creando notificación automática:', err.message)
-          return resolve({ success: false })
-        }
-        console.log(`🔔 Notificación automática creada (ID: ${result.insertId}) → Usuario ${ID_usuario}`)
-        if (canal === 'SMS') {
-          db.query('SELECT Telefono FROM usuario WHERE ID_usuario = ?', [ID_usuario], async (errU, rows) => {
-            if (!errU && rows.length > 0 && rows[0].Telefono) {
-              await enviarSMS(rows[0].Telefono, mensaje)
-            }
-            resolve({ success: true, ID_notificacion: result.insertId })
-          })
-        } else {
-          resolve({ success: true, ID_notificacion: result.insertId })
-        }
-      }
-    )
-  })
-}
-
 const SALT_ROUNDS = 10
 
 const app = express()
+
+// Permite que Jest y Supertest usen la app
+module.exports = app
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://localhost:5173'
 app.use(cors({
@@ -247,10 +224,8 @@ pool.query('SELECT 1')
   })
 
 // =============================================================
-// Postgres, cuando un identificador no va entre comillas dobles,
-// lo guarda y lo devuelve TODO en minusculas (ID_usuario -> id_usuario).
-// Esta tabla traduce esas columnas de vuelta al mismo "PascalCase" que
-// usaba mysql2, para que el resto del archivo siga funcionando.
+// Postgres devuelve las columnas en minusculas. Esta tabla las
+// traduce al "PascalCase" que usaba mysql2.
 // =============================================================
 const COLUMN_CASE_MAP = {
   id_usuario: 'ID_usuario',
@@ -389,14 +364,13 @@ app.get('/api/usuarios', verifyToken, verifyAdmin, (req, res) => {
   })
 })
 
-app.post('/api/usuarios', async (req, res) => {
+app.post('/api/usuarios', protegerRolPrivilegiado, async (req, res) => {
   const { Nombre, Apellido, Correo, Telefono, Contrasena, Rol } = req.body
   if (!Nombre || !Correo || !Contrasena || !Rol) return res.status(400).json({ error: 'Faltan campos obligatorios' })
 
-  // Registro de clientes: validaciones estrictas (el frontend las repite, pero aquí no se pueden saltar)
-  const esCliente = Rol === 'cliente'
-  if (esCliente) {
-    const errorValidacion = validarRegistroCliente({ ...req.body, Direccion: req.body.Direccion })
+  // Registro de clientes: validaciones estrictas
+  if (Rol === 'cliente') {
+    const errorValidacion = validarRegistroCliente(req.body)
     if (errorValidacion) return res.status(400).json({ error: errorValidacion })
   }
 
@@ -417,7 +391,7 @@ app.post('/api/usuarios', async (req, res) => {
   }
 })
 
-// PERFIL DEL USUARIO LOGUEADO - leer y guardar sus propios datos
+// PERFIL DEL USUARIO LOGUEADO
 app.get('/api/perfil', verifyToken, (req, res) => {
   db.query(
     'SELECT ID_usuario, Nombre, Apellido, Correo, Telefono, Rol FROM usuario WHERE ID_usuario=?',
@@ -430,8 +404,7 @@ app.get('/api/perfil', verifyToken, (req, res) => {
   )
 })
 
-// Nombre en BD = nombre completo ("Nombre Apellido") para no romper el resto de la app;
-// Apellido se guarda aparte para poder separarlos bien al recargar.
+// Nombre en BD = nombre completo; Apellido se guarda aparte
 app.put('/api/perfil', verifyToken, (req, res) => {
   const nombre = String(req.body.nombre || '').trim()
   const apellido = String(req.body.apellido || '').trim()
@@ -480,7 +453,7 @@ app.delete('/api/usuarios/:id', verifyToken, verifyAdmin, (req, res) => {
 })
 
 // =============================================================
-// LOGIN (web — sin cambios)
+// LOGIN
 // =============================================================
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   const { Correo, Contrasena } = req.body
@@ -490,7 +463,9 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
       [Correo],
       async (err, results) => {
         if (err) return res.status(500).json({ error: err.message })
-        if (results.length === 0) return res.status(401).json({ error: 'Correo o contrasena incorrectos' })
+        if (results.length === 0 || typeof Contrasena !== 'string') {
+          return res.status(401).json({ error: 'Correo o contrasena incorrectos' })
+        }
         const usuario = results[0]
         let isPasswordValid = false
         const storedPassword = usuario.Contrasena || ''
@@ -528,7 +503,9 @@ app.post('/api/auth/login-admin', loginLimiter, async (req, res) => {
       [Correo],
       async (err, results) => {
         if (err) return res.status(500).json({ error: err.message })
-        if (results.length === 0) return res.status(401).json({ error: 'Correo o contrasena incorrectos' })
+        if (results.length === 0 || typeof Contrasena !== 'string') {
+          return res.status(401).json({ error: 'Correo o contrasena incorrectos' })
+        }
         const usuario = results[0]
         let isPasswordValid = false
         const storedPassword = usuario.Contrasena || ''
@@ -562,7 +539,7 @@ app.post('/api/auth/login-admin', loginLimiter, async (req, res) => {
 })
 
 // =============================================================
-// 🔥 RECUPERACION DE CONTRASEÑA — Usa el controlador de auth
+// RECUPERACION DE CONTRASEÑA
 // =============================================================
 app.post('/api/auth/forgot-password', forgotPasswordLimiter, authController.forgotPassword)
 
@@ -614,10 +591,7 @@ app.get('/api/mascotas', verifyToken, verifyAdmin, (req, res) => {
   )
 })
 
-// Catálogo de mascotas para armar planes de alimentación: lo pueden ver veterinarios y administradores.
-// Devuelve TODAS las mascotas activas (el frontend agrupa por especie) con peso, fecha de nacimiento
-// y nombre del dueño; sin contacto del dueño.
-// Unifica cómo está escrita la especie ("perro", "Hámster", "Cuy"...) para agruparla bien.
+// Unifica cómo está escrita la especie para agruparla bien
 const ALIAS_ESPECIE = {
   perro: 'Perro', perros: 'Perro', canino: 'Perro',
   gato: 'Gato', gatos: 'Gato', felino: 'Gato',
@@ -626,10 +600,13 @@ const ALIAS_ESPECIE = {
   hamster: 'Hamster', hamsters: 'Hamster',
   cobayo: 'Cobayo', cobayos: 'Cobayo', cobaya: 'Cobayo', cuy: 'Cobayo', cuyo: 'Cobayo', 'conejillo de indias': 'Cobayo'
 }
+
 function normalizarEspecie(valor) {
   const clave = String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
   return ALIAS_ESPECIE[clave] || String(valor || '').trim()
 }
+
+// Catálogo para planes de alimentación: solo veterinarios y administradores
 app.get('/api/mascotas/catalogo', verifyToken, (req, res) => {
   if (!['veterinario', 'administrador'].includes(req.usuario.Rol)) {
     return res.status(403).json({ error: 'Acceso denegado. Solo veterinarios y administradores.' })
@@ -650,13 +627,12 @@ app.get('/api/mascotas/catalogo', verifyToken, (req, res) => {
 })
 
 app.get('/api/mascotas/cliente/:id_cliente', verifyToken, (req, res) => {
- db.query('SELECT * FROM mascota WHERE ID_cliente=? AND Estado=\'activo\'', [req.params.id_cliente], (err, results) => {
-  if (err) return res.status(500).json({ error: err.message })
-  res.json(results)
-})
+  db.query('SELECT * FROM mascota WHERE ID_cliente=? AND Estado=\'activo\'', [req.params.id_cliente], (err, results) => {
+    if (err) return res.status(500).json({ error: err.message })
+    res.json(results)
+  })
 })
 
-// Reglas de los datos de la mascota (el formulario las aplica y aquí se vuelven a comprobar)
 function validarMascota({ Nombre, Sexo, Peso }) {
   const nombre = String(Nombre || '').trim()
   if (nombre.length < 2 || nombre.length > 30 || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/.test(nombre)) {
@@ -701,9 +677,9 @@ app.put('/api/mascotas/:id', verifyToken, (req, res) => {
 
 app.delete('/api/mascotas/:id', verifyToken, (req, res) => {
   db.query('UPDATE mascota SET Estado=\'inactivo\' WHERE ID_mascota=?', [req.params.id], (err) => {
-  if (err) return res.status(500).json({ error: err.message })
-  res.json({ message: 'Mascota desactivada' })
-})
+    if (err) return res.status(500).json({ error: err.message })
+    res.json({ message: 'Mascota desactivada' })
+  })
 })
 
 // =============================================================
@@ -802,8 +778,7 @@ app.get('/api/citas/horas-ocupadas', verifyToken, (req, res) => {
     [ID_veterinario, Fecha],
     (err, results) => {
       if (err) return res.status(500).json({ error: err.message })
-      const horasOcupadas = results.map(r => r.Hora)
-      res.json({ horasOcupadas })
+      res.json({ horasOcupadas: results.map(r => r.Hora) })
     }
   )
 })
@@ -827,7 +802,6 @@ app.post('/api/citas', verifyToken, async (req, res) => {
           if (err) return res.status(500).json({ error: err.message })
           const ID_cita = result.insertId
 
-          // Crear la notificación enlazada a la cita (y esperar a que termine)
           try {
             await notifSync.sincronizarCita(ID_cita)
           } catch (notifError) {
@@ -848,62 +822,50 @@ app.post('/api/citas', verifyToken, async (req, res) => {
   )
 })
 
-app.put('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => {
+// Un veterinario solo puede modificar sus propias citas
+function soloCitaPropia(req, res, next) {
+  if (req.usuario.Rol !== 'veterinario') return next()
+  db.query('SELECT ID_veterinario FROM cita WHERE ID_cita = ?', [req.params.id], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message })
+    if (rows.length === 0) return res.status(404).json({ error: 'Cita no encontrada' })
+    if (rows[0].ID_veterinario !== req.veterinario.ID_veterinario) {
+      return res.status(403).json({ error: 'No puedes modificar citas de otro veterinario.' })
+    }
+    next()
+  })
+}
+
+app.put('/api/citas/:id', verifyToken, cargarVeterinario, soloCitaPropia, (req, res) => {
   const { ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones } = req.body
-
-  const ejecutarUpdate = () => {
-    db.query(
-      'UPDATE cita SET ID_servicio=?, ID_veterinario=?, Fecha=?, Hora=?, Motivo=?, Observaciones=? WHERE ID_cita=?',
-      [ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones, req.params.id],
-      async (err) => {
-        if (err) return res.status(500).json({ error: err.message })
-        try { await notifSync.sincronizarCita(req.params.id) } catch (e) { console.error('Sync notificación cita:', e.message) }
-        res.json({ message: 'Cita actualizada' })
-      }
-    )
-  }
-
-  if (req.usuario.Rol === 'veterinario') {
-    db.query('SELECT ID_veterinario FROM cita WHERE ID_cita = ?', [req.params.id], (err, rows) => {
-      if (err) return res.status(500).json({ error: err.message })
-      if (rows.length === 0) return res.status(404).json({ error: 'Cita no encontrada' })
-      if (rows[0].ID_veterinario !== req.veterinario.ID_veterinario) {
-        return res.status(403).json({ error: 'No puedes modificar citas de otro veterinario.' })
-      }
-      ejecutarUpdate()
-    })
-  } else {
-    ejecutarUpdate()
-  }
-})
-
-app.patch('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => {
-  const campos = req.body
-  const keys = Object.keys(campos)
-  if (keys.length === 0) return res.status(400).json({ error: 'No hay campos para actualizar' })
-
-  const ejecutarPatch = () => {
-    const set = keys.map(k => `${k}=?`).join(', ')
-    const values = [...Object.values(campos), req.params.id]
-    db.query(`UPDATE cita SET ${set} WHERE ID_cita=?`, values, async (err) => {
+  db.query(
+    'UPDATE cita SET ID_servicio=?, ID_veterinario=?, Fecha=?, Hora=?, Motivo=?, Observaciones=? WHERE ID_cita=?',
+    [ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones, req.params.id],
+    async (err) => {
       if (err) return res.status(500).json({ error: err.message })
       try { await notifSync.sincronizarCita(req.params.id) } catch (e) { console.error('Sync notificación cita:', e.message) }
-      res.json({ message: 'Cita actualizada parcialmente' })
-    })
+      res.json({ message: 'Cita actualizada' })
+    }
+  )
+})
+
+// Únicas columnas que PATCH puede modificar (evita inyección SQL)
+const CAMPOS_CITA = ['ID_cliente', 'ID_mascota', 'ID_servicio', 'ID_veterinario', 'Fecha', 'Hora', 'Motivo', 'Observaciones', 'Estado']
+
+app.patch('/api/citas/:id', verifyToken, cargarVeterinario, soloCitaPropia, (req, res) => {
+  const campos = req.body || {}
+  const keys = Object.keys(campos)
+  if (keys.length === 0) return res.status(400).json({ error: 'No hay campos para actualizar' })
+  if (!keys.every(k => CAMPOS_CITA.includes(k))) {
+    return res.status(400).json({ error: 'Hay campos que no se pueden actualizar' })
   }
 
-  if (req.usuario.Rol === 'veterinario') {
-    db.query('SELECT ID_veterinario FROM cita WHERE ID_cita = ?', [req.params.id], (err, rows) => {
-      if (err) return res.status(500).json({ error: err.message })
-      if (rows.length === 0) return res.status(404).json({ error: 'Cita no encontrada' })
-      if (rows[0].ID_veterinario !== req.veterinario.ID_veterinario) {
-        return res.status(403).json({ error: 'No puedes modificar citas de otro veterinario.' })
-      }
-      ejecutarPatch()
-    })
-  } else {
-    ejecutarPatch()
-  }
+  const set = keys.map(k => `${k}=?`).join(', ')
+  const values = [...keys.map(k => campos[k]), req.params.id]
+  db.query(`UPDATE cita SET ${set} WHERE ID_cita=?`, values, async (err) => {
+    if (err) return res.status(500).json({ error: err.message })
+    try { await notifSync.sincronizarCita(req.params.id) } catch (e) { console.error('Sync notificación cita:', e.message) }
+    res.json({ message: 'Cita actualizada parcialmente' })
+  })
 })
 
 app.delete('/api/citas/:id', verifyToken, verifyAdmin, (req, res) => {
@@ -944,11 +906,7 @@ app.post('/api/vacunas', verifyToken, (req, res) => {
     [ID_mascota, ID_servicio, Nombre_vacuna, Lote, Fecha_aplicacion, Proxima_dosis, Estado, Observaciones],
     async (err, result) => {
       if (err) return res.status(500).json({ error: err.message })
-      try {
-        await notifSync.sincronizarVacuna(result.insertId)
-      } catch (notifError) {
-        console.error('Error creando notificación de vacuna:', notifError.message)
-      }
+      try { await notifSync.sincronizarVacuna(result.insertId) } catch (e) { console.error('Sync notificación vacuna:', e.message) }
       res.json({ ID_carnetVacunas: result.insertId, ...req.body })
     }
   )
@@ -1039,6 +997,7 @@ app.delete('/api/alimentacion/:id', verifyToken, verifyAdmin, (req, res) => {
 
 // =============================================================
 // NOTIFICACIONES
+// Las rutas fijas (estadisticas, bulk) van ANTES de las de /:id
 // =============================================================
 app.get('/api/notificaciones', verifyToken, (req, res) => {
   db.query(
@@ -1049,6 +1008,19 @@ app.get('/api/notificaciones', verifyToken, (req, res) => {
     (err, results) => {
       if (err) return res.status(500).json({ error: err.message })
       res.json(results)
+    }
+  )
+})
+
+app.get('/api/notificaciones/estadisticas', verifyToken, (req, res) => {
+  db.query(
+    `SELECT COUNT(*) as total,
+     SUM(CASE WHEN Leida = 1 THEN 1 ELSE 0 END) as leidas,
+     SUM(CASE WHEN Leida = 0 THEN 1 ELSE 0 END) as no_leidas
+     FROM notificacion`,
+    (err, results) => {
+      if (err) return res.status(500).json({ error: err.message })
+      res.json(results[0])
     }
   )
 })
@@ -1077,6 +1049,26 @@ app.post('/api/notificaciones', verifyToken, async (req, res) => {
   )
 })
 
+app.patch('/api/notificaciones/marcar-como-leidas/bulk', verifyToken, (req, res) => {
+  const { ids } = req.body
+  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids debe ser un array no vacío' })
+  const placeholders = ids.map(() => '?').join(',')
+  db.query(`UPDATE notificacion SET Leida = 1, Fecha_lectura = NOW() WHERE ID_notificacion IN (${placeholders})`, ids, (err) => {
+    if (err) return res.status(500).json({ error: err.message })
+    res.json({ actualizadas: ids.length })
+  })
+})
+
+app.delete('/api/notificaciones/bulk', verifyToken, (req, res) => {
+  const { ids } = req.body
+  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids debe ser un array no vacío' })
+  const placeholders = ids.map(() => '?').join(',')
+  db.query(`DELETE FROM notificacion WHERE ID_notificacion IN (${placeholders})`, ids, (err) => {
+    if (err) return res.status(500).json({ error: err.message })
+    res.json({ eliminadas: ids.length })
+  })
+})
+
 app.put('/api/notificaciones/:id', verifyToken, (req, res) => {
   const { Mensaje, Tipo, Canal } = req.body
   db.query(
@@ -1097,7 +1089,6 @@ app.delete('/api/notificaciones/:id', verifyToken, (req, res) => {
 })
 
 app.get('/api/notificaciones/usuario/:idUsuario', verifyToken, async (req, res) => {
-  // Si se borró una cita/vacuna/plan (por ejemplo al borrar una mascota), su notificación se va también
   try { await notifSync.limpiarHuerfanas(req.params.idUsuario) } catch (e) { console.error('Limpieza de notificaciones:', e.message) }
   db.query(
     'SELECT * FROM notificacion WHERE ID_usuario = ? ORDER BY Fecha_envio DESC',
@@ -1120,6 +1111,27 @@ app.get('/api/notificaciones/usuario/:idUsuario/no-leidas', verifyToken, (req, r
   )
 })
 
+app.get('/api/notificaciones/usuario/:idUsuario/estadisticas', verifyToken, (req, res) => {
+  db.query(
+    `SELECT COUNT(*) as total,
+     SUM(CASE WHEN Leida = 1 THEN 1 ELSE 0 END) as leidas,
+     SUM(CASE WHEN Leida = 0 THEN 1 ELSE 0 END) as no_leidas
+     FROM notificacion WHERE ID_usuario = ?`,
+    [req.params.idUsuario],
+    (err, results) => {
+      if (err) return res.status(500).json({ error: err.message })
+      res.json(results[0])
+    }
+  )
+})
+
+app.delete('/api/notificaciones/usuario/:idUsuario/todas', verifyToken, (req, res) => {
+  db.query('DELETE FROM notificacion WHERE ID_usuario = ?', [req.params.idUsuario], (err, result) => {
+    if (err) return res.status(500).json({ error: err.message })
+    res.json({ eliminadas: result.affectedRows })
+  })
+})
+
 app.get('/api/notificaciones/:id', verifyToken, (req, res) => {
   db.query('SELECT * FROM notificacion WHERE ID_notificacion = ?', [req.params.id], (err, results) => {
     if (err) return res.status(500).json({ error: err.message })
@@ -1135,60 +1147,6 @@ app.patch('/api/notificaciones/:id/marcar-como-leida', verifyToken, (req, res) =
     (err) => {
       if (err) return res.status(500).json({ error: err.message })
       res.json({ message: 'Notificación marcada como leída', ID_notificacion: req.params.id })
-    }
-  )
-})
-
-app.patch('/api/notificaciones/marcar-como-leidas/bulk', verifyToken, (req, res) => {
-  const { ids } = req.body
-  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids debe ser un array no vacío' })
-  const placeholders = ids.map(() => '?').join(',')
-  db.query(`UPDATE notificacion SET Leida = 1, Fecha_lectura = NOW() WHERE ID_notificacion IN (${placeholders})`, ids, (err) => {
-    if (err) return res.status(500).json({ error: err.message })
-    res.json({ actualizadas: ids.length })
-  })
-})
-
-app.delete('/api/notificaciones/bulk', verifyToken, (req, res) => {
-  const { ids } = req.body
-  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids debe ser un array no vacío' })
-  const placeholders = ids.map(() => '?').join(',')
-  db.query(`DELETE FROM notificacion WHERE ID_notificacion IN (${placeholders})`, ids, (err) => {
-    if (err) return res.status(500).json({ error: err.message })
-    res.json({ eliminadas: ids.length })
-  })
-})
-
-app.delete('/api/notificaciones/usuario/:idUsuario/todas', verifyToken, (req, res) => {
-  db.query('DELETE FROM notificacion WHERE ID_usuario = ?', [req.params.idUsuario], (err, result) => {
-    if (err) return res.status(500).json({ error: err.message })
-    res.json({ eliminadas: result.affectedRows })
-  })
-})
-
-app.get('/api/notificaciones/estadisticas', verifyToken, (req, res) => {
-  db.query(
-    `SELECT COUNT(*) as total,
-     SUM(CASE WHEN Leida = 1 THEN 1 ELSE 0 END) as leidas,
-     SUM(CASE WHEN Leida = 0 THEN 1 ELSE 0 END) as no_leidas
-     FROM notificacion`,
-    (err, results) => {
-      if (err) return res.status(500).json({ error: err.message })
-      res.json(results[0])
-    }
-  )
-})
-
-app.get('/api/notificaciones/usuario/:idUsuario/estadisticas', verifyToken, (req, res) => {
-  db.query(
-    `SELECT COUNT(*) as total,
-     SUM(CASE WHEN Leida = 1 THEN 1 ELSE 0 END) as leidas,
-     SUM(CASE WHEN Leida = 0 THEN 1 ELSE 0 END) as no_leidas
-     FROM notificacion WHERE ID_usuario = ?`,
-    [req.params.idUsuario],
-    (err, results) => {
-      if (err) return res.status(500).json({ error: err.message })
-      res.json(results[0])
     }
   )
 })
@@ -1291,34 +1249,36 @@ app.post('/api/sms/recordatorio-vacuna', verifyToken, verifyAdmin, async (req, r
 })
 
 // =============================================================
-// INICIAR SERVIDOR
+// INICIAR SERVIDOR (Omitir si estamos en Jest)
 // =============================================================
 const PORT = process.env.PORT || 3001
 const NODE_ENV = process.env.NODE_ENV || 'development'
 
-if (NODE_ENV === 'production') {
-  app.listen(PORT, () => {
-    console.log(`Servidor backend corriendo en el puerto ${PORT} (HTTP interno)`)
-    console.log('IMPORTANTE: verifica que el proxy/hosting este sirviendo HTTPS hacia afuera.')
-  })
-} else {
-  const keyPath = process.env.SSL_KEY_PATH || './certs/cert.key'
-  const certPath = process.env.SSL_CERT_PATH || './certs/cert.crt'
+if (NODE_ENV !== 'test') {
+  if (NODE_ENV === 'production') {
+    app.listen(PORT, () => {
+      console.log(`Servidor backend corriendo en el puerto ${PORT} (HTTP interno)`)
+      console.log('IMPORTANTE: verifica que el proxy/hosting este sirviendo HTTPS hacia afuera.')
+    })
+  } else {
+    const keyPath = process.env.SSL_KEY_PATH || './certs/cert.key'
+    const certPath = process.env.SSL_CERT_PATH || './certs/cert.crt'
 
-  if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
-    console.error('No se encontraron los certificados SSL de desarrollo.')
-    console.error(`Se esperaban en: ${keyPath} y ${certPath}`)
-    console.error('Generalos corriendo: npm run certs')
-    process.exit(1)
+    if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
+      console.error('No se encontraron los certificados SSL de desarrollo.')
+      console.error(`Se esperaban en: ${keyPath} y ${certPath}`)
+      console.error('Generalos corriendo: npm run certs')
+      process.exit(1)
+    }
+
+    const sslOptions = {
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath)
+    }
+
+    https.createServer(sslOptions, app).listen(PORT, () => {
+      console.log(`🔒 Servidor HTTPS de desarrollo corriendo en https://localhost:${PORT}`)
+      console.log('✓ Listo para recibir peticiones en https://localhost:' + PORT + '/api/usuarios')
+    })
   }
-
-  const sslOptions = {
-    key: fs.readFileSync(keyPath),
-    cert: fs.readFileSync(certPath)
-  }
-
-  https.createServer(sslOptions, app).listen(PORT, () => {
-    console.log(`🔒 Servidor HTTPS de desarrollo corriendo en https://localhost:${PORT}`)
-    console.log('✓ Listo para recibir peticiones en https://localhost:' + PORT + '/api/usuarios')
-  })
 }

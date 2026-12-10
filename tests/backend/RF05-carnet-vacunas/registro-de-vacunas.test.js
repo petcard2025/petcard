@@ -5,9 +5,9 @@ jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 jest.mock('../../src/services/notification.service', () => ({ crearNotificacionAutomatica: jest.fn() }))
 
 const request = require('supertest')
-const app = require('../helpers/app')
+const app = require('../../helpers/app')
 const { crearNotificacionAutomatica } = require('../../src/services/notification.service')
-const { auth, mockDb, consultasQue, falla } = require('../helpers/pruebas')
+const { auth, mockDb, consultasQue, falla } = require('../../helpers/pruebas')
 
 const VACUNA = {
   ID_mascota: 3, ID_servicio: 8, Nombre_vacuna: 'Rabia', Lote: 'L-2026-01',

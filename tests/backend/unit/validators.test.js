@@ -1,4 +1,4 @@
-const { normalizarTelefono, validarMascota, camposInvalidosCita } = require('../../src/utils/validators')
+const { normalizarTelefono, validarMascota, camposInvalidosCita } = require('../../../backend/src/utils/validators')
 
 describe('normalizarTelefono', () => {
   test.each([

@@ -8,7 +8,7 @@ jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 const request = require('supertest')
 const bcrypt = require('bcrypt')
 const app = require('../helpers/app')
-const mailer = require('../../mailer')
+const mailer = require('../../../backend/mailer')
 const { mockDb, consultasQue, falla, congelarFecha } = require('../helpers/pruebas')
 
 const CORREO = 'ana@gmail.com'

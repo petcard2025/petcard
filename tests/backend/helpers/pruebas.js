@@ -2,7 +2,7 @@
 // OJO: cada archivo de prueba debe hacer su propio jest.mock(...) de la base de datos
 // (jest solo permite hacerlo dentro del archivo de prueba).
 const jwt = require('jsonwebtoken')
-const db = require('../../src/config/database')
+const db = require('../../../backend/src/config/database')
 
 // Cabecera Authorization para un usuario con cierto rol
 const auth = (Rol, ID_usuario = 1) => ({

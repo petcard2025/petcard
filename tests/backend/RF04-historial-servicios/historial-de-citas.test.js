@@ -6,8 +6,8 @@ jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
 jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
-const app = require('../helpers/app')
-const { auth, mockDb, consultasQue, falla } = require('../helpers/pruebas')
+const app = require('../../helpers/app')
+const { auth, mockDb, consultasQue, falla } = require('../../helpers/pruebas')
 
 const PERFIL_VET = [/FROM veterinario WHERE ID_usuario/, [{ ID_veterinario: 5, Cargo: 'Veterinario', Especialidad: 'General' }]]
 
