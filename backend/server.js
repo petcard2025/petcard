@@ -13,6 +13,7 @@ require('dotenv').config()
 
 require('./mailer')
 const authController = require('./src/controllers/auth.controller')
+const { validarFechaCita } = require('./src/utils/validators')
 
 if (!process.env.JWT_SECRET) {
   console.error('FATAL: La variable de entorno JWT_SECRET no esta definida.')
@@ -45,6 +46,25 @@ function verifyAdmin(req, res, next) {
     return res.status(403).json({ error: 'Acceso denegado. Se requieren permisos de administrador.' })
   }
   next()
+}
+
+function verifyClinicalStaff(req, res, next) {
+  if (!req.usuario || !['administrador', 'veterinario'].includes(req.usuario.Rol)) {
+    return res.status(403).json({ error: 'Solo un veterinario o administrador puede gestionar este registro.' })
+  }
+  next()
+}
+
+function authorizeVaccine(req, res, next) {
+  if (req.usuario?.Rol === 'administrador') return next()
+  if (req.usuario?.Rol !== 'veterinario' || !req.veterinario?.ID_veterinario) {
+    return res.status(403).json({ error: 'No tienes permiso para modificar este registro de vacunación.' })
+  }
+  db.query('SELECT 1 FROM veterinario_carnetvacunas WHERE ID_carnetVacunas=? AND ID_veterinario=?', [req.params.id, req.veterinario.ID_veterinario], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message })
+    if (!rows.length) return res.status(403).json({ error: 'Solo puedes modificar vacunas registradas por ti.' })
+    return next()
+  })
 }
 
 // ── Middleware: carga ID_veterinario y Especialidad del usuario logueado (si es veterinario) ──
@@ -387,6 +407,7 @@ app.get('/api/usuarios', verifyToken, verifyAdmin, (req, res) => {
 app.post('/api/usuarios', async (req, res) => {
   const { Nombre, Correo, Telefono, Contrasena, Rol } = req.body
   if (!Nombre || !Correo || !Contrasena || !Rol) return res.status(400).json({ error: 'Faltan campos obligatorios' })
+  if (Rol !== 'cliente') return res.status(403).json({ error: 'El registro público solo permite crear cuentas de cliente.' })
   try {
     const hashedPassword = await bcrypt.hash(Contrasena, SALT_ROUNDS)
     db.query(
@@ -668,11 +689,16 @@ app.get('/api/citas', verifyToken, cargarVeterinario, (req, res) => {
      JOIN usuario uv ON v.ID_usuario = uv.ID_usuario`
 
   const params = []
-  if (req.usuario.Rol === 'veterinario') {
+  if (req.usuario.Rol === 'cliente') {
+    sql += ' WHERE ci.ID_cliente = (SELECT ID_cliente FROM cliente WHERE ID_usuario = ?)'
+    params.push(req.usuario.ID_usuario)
+  } else if (req.usuario.Rol === 'veterinario') {
     sql += ' WHERE ci.ID_veterinario = ?'
     params.push(req.veterinario.ID_veterinario)
+  } else if (req.usuario.Rol !== 'administrador') {
+    return res.status(403).json({ error: 'Rol sin acceso a la agenda de citas.' })
   }
-  sql += ' ORDER BY ci.Fecha DESC'
+  sql += ' ORDER BY ci.Fecha DESC, ci.Hora DESC'
 
   db.query(sql, params, (err, results) => {
     if (err) return res.status(500).json({ error: err.message })
@@ -686,7 +712,7 @@ app.get('/api/citas/horas-ocupadas', verifyToken, (req, res) => {
     return res.status(400).json({ error: 'Se requieren ID_veterinario y Fecha' })
   }
   db.query(
-    'SELECT Hora FROM cita WHERE ID_veterinario = ? AND Fecha = ?',
+    "SELECT Hora FROM cita WHERE ID_veterinario = ? AND Fecha = ? AND LOWER(COALESCE(Estado, '')) NOT IN ('cancelada','cancelado')",
     [ID_veterinario, Fecha],
     (err, results) => {
       if (err) return res.status(500).json({ error: err.message })
@@ -697,130 +723,129 @@ app.get('/api/citas/horas-ocupadas', verifyToken, (req, res) => {
 })
 
 app.post('/api/citas', verifyToken, async (req, res) => {
-  const { ID_cliente, ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones } = req.body
+  const { ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones } = req.body
+  if (!['cliente', 'administrador'].includes(req.usuario.Rol)) return res.status(403).json({ error: 'Solo clientes y administradores pueden crear citas.' })
+  const errorFecha = validarFechaCita(Fecha)
+  if (errorFecha) return res.status(400).json({ error: errorFecha })
+  if (!ID_mascota || !ID_servicio || !ID_veterinario || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(String(Hora || ''))) {
+    return res.status(400).json({ error: 'Mascota, servicio, veterinario y una hora válida son obligatorios.' })
+  }
 
-  db.query(
-    'SELECT ID_cita FROM cita WHERE ID_veterinario=? AND Fecha=? AND Hora=?',
-    [ID_veterinario, Fecha, Hora],
-    async (errCheck, existing) => {
-      if (errCheck) return res.status(500).json({ error: errCheck.message })
-      if (existing.length > 0) {
-        return res.status(409).json({ error: 'El veterinario ya tiene una cita agendada en esa fecha y hora.' })
-      }
-
-      db.query(
-        'INSERT INTO cita (ID_cliente, ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones) VALUES (?,?,?,?,?,?,?,?)',
-        [ID_cliente, ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones],
-        async (err, result) => {
-          if (err) return res.status(500).json({ error: err.message })
-          const ID_cita = result.insertId
-
-          try {
-            db.query(
-              `SELECT c.ID_usuario, m.Nombre AS Nombre_mascota, s.Nombre AS Nombre_servicio
-               FROM cliente c
-               JOIN mascota m ON m.ID_mascota = ?
-               JOIN servicio s ON s.ID_servicio = ?
-               WHERE c.ID_cliente = ?`,
-              [ID_mascota, ID_servicio, ID_cliente],
-              async (errQ, rows) => {
-                if (!errQ && rows.length > 0) {
-                  const { ID_usuario, Nombre_mascota, Nombre_servicio } = rows[0]
-                  const mensaje = `✅ Cita agendada para ${Nombre_mascota || 'tu mascota'} — ${Nombre_servicio || Motivo || 'Consulta'} el ${Fecha} a las ${Hora}.`
-                  await crearNotificacionAutomatica(ID_usuario, mensaje, 'cita', 'Sistema')
-                }
+  const registrar = ID_cliente => {
+    const cita = { ID_cliente, ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones }
+    db.query('SELECT ID_mascota FROM mascota WHERE ID_mascota=? AND ID_cliente=?', [ID_mascota, ID_cliente], (petError, pets) => {
+      if (petError) return res.status(500).json({ error: petError.message })
+      if (!pets.length) return res.status(403).json({ error: 'Solo puedes agendar citas para tus mascotas.' })
+      db.query("SELECT ID_cita FROM cita WHERE ID_veterinario=? AND Fecha=? AND Hora=? AND LOWER(COALESCE(Estado,'')) NOT IN ('cancelada','cancelado')", [ID_veterinario, Fecha, Hora], (errCheck, existing) => {
+        if (errCheck) return res.status(500).json({ error: errCheck.message })
+        if (existing.length) return res.status(409).json({ error: 'El veterinario ya tiene una cita activa en esa fecha y hora.' })
+        db.query(
+          'INSERT INTO cita (ID_cliente, ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones) VALUES (?,?,?,?,?,?,?,?)',
+          [ID_cliente, ID_mascota, ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones],
+          async (err, result) => {
+            if (err) return res.status(err.code === '23505' ? 409 : 500).json({ error: err.code === '23505' ? 'El horario ya está ocupado.' : err.message })
+            const ID_cita = result.insertId
+            try {
+              const googleEventId = await crearEventoCalendar({ Fecha, Hora, Motivo, Observaciones })
+              db.query('UPDATE cita SET Google_Event_ID=? WHERE ID_cita=?', [googleEventId, ID_cita], () => {})
+            } catch (error) { console.error('Error Google Calendar:', error.message) }
+            db.query('SELECT ID_usuario FROM cliente WHERE ID_cliente=?', [ID_cliente], (notifyError, rows) => {
+              if (!notifyError && rows.length) {
+                Promise.resolve(crearNotificacionAutomatica(rows[0].ID_usuario, `Cita agendada el ${Fecha} a las ${Hora}.`, 'cita', 'Sistema')).catch(error => console.error(error.message))
               }
-            )
-          } catch (notifError) {
-            console.error('Error creando notificación de cita:', notifError.message)
+            })
+            return res.status(201).json({ ID_cita, ...cita })
           }
-
-          try {
-            const googleEventId = await crearEventoCalendar({ Fecha, Hora, Motivo, Observaciones })
-            db.query('UPDATE cita SET Google_Event_ID=? WHERE ID_cita=?', [googleEventId, ID_cita])
-            res.json({ ID_cita, googleEventId, ...req.body })
-          } catch (calError) {
-            console.error('Error Google Calendar:', calError.message)
-            res.json({ ID_cita, ...req.body, calendarError: calError.message })
-          }
-        }
-      )
-    }
-  )
-})
-
-app.put('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => {
-  const { ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones } = req.body
-
-  const ejecutarUpdate = () => {
-    db.query(
-      'UPDATE cita SET ID_servicio=?, ID_veterinario=?, Fecha=?, Hora=?, Motivo=?, Observaciones=? WHERE ID_cita=?',
-      [ID_servicio, ID_veterinario, Fecha, Hora, Motivo, Observaciones, req.params.id],
-      (err) => {
-        if (err) return res.status(500).json({ error: err.message })
-        res.json({ message: 'Cita actualizada' })
-      }
-    )
+        )
+      })
+    })
   }
 
-  if (req.usuario.Rol === 'veterinario') {
-    db.query('SELECT ID_veterinario FROM cita WHERE ID_cita = ?', [req.params.id], (err, rows) => {
+  if (req.usuario.Rol === 'cliente') {
+    db.query('SELECT ID_cliente FROM cliente WHERE ID_usuario=?', [req.usuario.ID_usuario], (err, rows) => {
       if (err) return res.status(500).json({ error: err.message })
-      if (rows.length === 0) return res.status(404).json({ error: 'Cita no encontrada' })
-      if (rows[0].ID_veterinario !== req.veterinario.ID_veterinario) {
-        return res.status(403).json({ error: 'No puedes modificar citas de otro veterinario.' })
-      }
-      ejecutarUpdate()
+      if (!rows.length) return res.status(403).json({ error: 'El usuario no tiene perfil de cliente.' })
+      registrar(rows[0].ID_cliente) // ID_cliente siempre sale de la sesión para el cliente.
     })
   } else {
-    ejecutarUpdate()
+    registrar(req.body.ID_cliente)
   }
 })
 
-app.patch('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => {
-  const campos = req.body
-  const keys = Object.keys(campos)
-  if (keys.length === 0) return res.status(400).json({ error: 'No hay campos para actualizar' })
-
-  const ejecutarPatch = () => {
-    const set = keys.map(k => `${k}=?`).join(', ')
-    const values = [...Object.values(campos), req.params.id]
-    db.query(`UPDATE cita SET ${set} WHERE ID_cita=?`, values, (err) => {
-      if (err) return res.status(500).json({ error: err.message })
-      res.json({ message: 'Cita actualizada parcialmente' })
-    })
-  }
-
-  if (req.usuario.Rol === 'veterinario') {
-    db.query('SELECT ID_veterinario FROM cita WHERE ID_cita = ?', [req.params.id], (err, rows) => {
-      if (err) return res.status(500).json({ error: err.message })
-      if (rows.length === 0) return res.status(404).json({ error: 'Cita no encontrada' })
-      if (rows[0].ID_veterinario !== req.veterinario.ID_veterinario) {
-        return res.status(403).json({ error: 'No puedes modificar citas de otro veterinario.' })
-      }
-      ejecutarPatch()
-    })
-  } else {
-    ejecutarPatch()
-  }
-})
-
-app.delete('/api/citas/:id', verifyToken, verifyAdmin, (req, res) => {
-  db.query('DELETE FROM cita WHERE ID_cita=?', [req.params.id], (err) => {
+function validarAccesoCita(req, res, callback) {
+  const rol = req.usuario.Rol
+  if (!['cliente', 'veterinario', 'administrador'].includes(rol)) return res.status(403).json({ error: 'Rol sin permisos para gestionar citas.' })
+  db.query('SELECT ID_cita, ID_cliente, ID_veterinario, Fecha, Hora FROM cita WHERE ID_cita=?', [req.params.id], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message })
-    res.json({ message: 'Cita eliminada' })
+    if (!rows.length) return res.status(404).json({ error: 'Cita no encontrada.' })
+    const cita = rows[0]
+    if (rol === 'administrador') return callback(cita)
+    if (rol === 'veterinario') {
+      if (cita.ID_veterinario !== req.veterinario?.ID_veterinario) return res.status(403).json({ error: 'No puedes gestionar citas de otro veterinario.' })
+      return callback(cita)
+    }
+    db.query('SELECT ID_cliente FROM cliente WHERE ID_usuario=?', [req.usuario.ID_usuario], (clientErr, clients) => {
+      if (clientErr) return res.status(500).json({ error: clientErr.message })
+      if (!clients.length || clients[0].ID_cliente !== cita.ID_cliente) return res.status(403).json({ error: 'Solo puedes gestionar tus propias citas.' })
+      return callback(cita)
+    })
   })
+}
+
+function actualizarCita(req, res, parcial) {
+  return validarAccesoCita(req, res, citaActual => {
+    const rol = req.usuario.Rol
+    const permitidos = rol === 'administrador'
+      ? ['ID_cliente', 'ID_mascota', 'ID_servicio', 'ID_veterinario', 'Fecha', 'Hora', 'Motivo', 'Observaciones', 'Estado']
+      : rol === 'veterinario'
+        ? ['ID_servicio', 'Fecha', 'Hora', 'Motivo', 'Observaciones', 'Estado']
+        : ['ID_servicio', 'Fecha', 'Hora', 'Motivo', 'Observaciones']
+    const campos = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => permitidos.includes(key)))
+    const keys = Object.keys(campos)
+    if (!keys.length) return res.status(400).json({ error: 'No hay campos permitidos para actualizar.' })
+    if (campos.Fecha !== undefined) {
+      const errorFecha = validarFechaCita(campos.Fecha, { permitirPasado: true })
+      if (errorFecha) return res.status(400).json({ error: errorFecha })
+    }
+    const fecha = campos.Fecha || citaActual.Fecha
+    const hora = campos.Hora || citaActual.Hora
+    const vet = campos.ID_veterinario || citaActual.ID_veterinario
+    const escribir = () => db.query(`UPDATE cita SET ${keys.map(key => `${key}=?`).join(', ')} WHERE ID_cita=?`, [...keys.map(key => campos[key]), req.params.id], err => {
+      if (err?.code === '23505') return res.status(409).json({ error: 'El horario ya está ocupado.' })
+      if (err) return res.status(500).json({ error: err.message })
+      return res.json({ message: parcial ? 'Cita actualizada parcialmente' : 'Cita actualizada' })
+    })
+    if (campos.Fecha === undefined && campos.Hora === undefined && campos.ID_veterinario === undefined) return escribir()
+    db.query("SELECT ID_cita FROM cita WHERE ID_veterinario=? AND Fecha=? AND Hora=? AND ID_cita<>? AND LOWER(COALESCE(Estado,'')) NOT IN ('cancelada','cancelado')", [vet, fecha, hora, req.params.id], (checkErr, rows) => {
+      if (checkErr) return res.status(500).json({ error: checkErr.message })
+      if (rows.length) return res.status(409).json({ error: 'El veterinario ya tiene una cita activa en esa fecha y hora.' })
+      return escribir()
+    })
+  })
+}
+
+app.put('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => actualizarCita(req, res, false))
+app.patch('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => actualizarCita(req, res, true))
+
+app.delete('/api/citas/:id', verifyToken, cargarVeterinario, (req, res) => {
+  validarAccesoCita(req, res, () => db.query("UPDATE cita SET Estado='Cancelada' WHERE ID_cita=?", [req.params.id], err => {
+    if (err) return res.status(500).json({ error: err.message })
+    return res.json({ message: 'Cita cancelada' })
+  }))
 })
 
 // =============================================================
 // CARNET DE VACUNAS
 // =============================================================
-app.get('/api/vacunas', verifyToken, (req, res) => {
+app.get('/api/vacunas', verifyToken, verifyClinicalStaff, (req, res) => {
   db.query(
     `SELECT cv.*, m.Nombre AS Nombre_mascota, s.Nombre AS Nombre_servicio
      FROM carnetvacunas cv
      JOIN mascota m ON cv.ID_mascota = m.ID_mascota
-     JOIN servicio s ON cv.ID_servicio = s.ID_servicio`,
+     JOIN servicio s ON cv.ID_servicio = s.ID_servicio
+     LEFT JOIN veterinario_carnetvacunas vcv ON vcv.ID_carnetVacunas = cv.ID_carnetVacunas
+     LEFT JOIN veterinario v ON v.ID_veterinario = vcv.ID_veterinario
+     LEFT JOIN usuario uv ON uv.ID_usuario = v.ID_usuario`,
     (err, results) => {
       if (err) return res.status(500).json({ error: err.message })
       res.json(results)
@@ -829,45 +854,67 @@ app.get('/api/vacunas', verifyToken, (req, res) => {
 })
 
 app.get('/api/vacunas/mascota/:id_mascota', verifyToken, (req, res) => {
-  db.query('SELECT * FROM carnetvacunas WHERE ID_mascota=?', [req.params.id_mascota], (err, results) => {
+  let sql = `SELECT cv.*, vcv.ID_veterinario, uv.Nombre AS Nombre_profesional
+    FROM carnetvacunas cv
+    LEFT JOIN veterinario_carnetvacunas vcv ON vcv.ID_carnetVacunas=cv.ID_carnetVacunas
+    LEFT JOIN veterinario v ON v.ID_veterinario=vcv.ID_veterinario
+    LEFT JOIN usuario uv ON uv.ID_usuario=v.ID_usuario
+    JOIN mascota m ON m.ID_mascota=cv.ID_mascota
+    WHERE cv.ID_mascota=?`
+  const params = [req.params.id_mascota]
+  if (req.usuario.Rol === 'cliente') {
+    sql += ' AND EXISTS (SELECT 1 FROM cliente c WHERE c.ID_cliente=m.ID_cliente AND c.ID_usuario=?)'
+    params.push(req.usuario.ID_usuario)
+  } else if (!['administrador', 'veterinario'].includes(req.usuario.Rol)) {
+    return res.status(403).json({ error: 'Rol sin acceso al historial de vacunación.' })
+  }
+  sql += ' ORDER BY cv.Fecha_aplicacion DESC, cv.Proxima_dosis ASC'
+  db.query(sql, params, (err, results) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json(results)
   })
 })
 
-app.post('/api/vacunas', verifyToken, (req, res) => {
-  const { ID_mascota, ID_servicio, Nombre_vacuna, Lote, Fecha_aplicacion, Proxima_dosis, Estado, Observaciones } = req.body
+app.post('/api/vacunas', verifyToken, verifyClinicalStaff, cargarVeterinario, (req, res) => {
+  const { ID_mascota, ID_servicio, Nombre_vacuna, Lote, Fecha_aplicacion, Proxima_dosis, Observaciones } = req.body
+  const ID_veterinario = req.veterinario?.ID_veterinario || req.body.ID_veterinario
+  const Estado = req.body.Estado || (Fecha_aplicacion ? 'Aplicada' : 'Programada')
+  if (!ID_mascota || !ID_servicio || !Nombre_vacuna || !Lote || !ID_veterinario) {
+    return res.status(400).json({ error: 'Mascota, servicio, vacuna, lote y profesional responsable son obligatorios.' })
+  }
+  if ((['aplicada', 'completada', 'completo'].includes(Estado.toLowerCase()) && !Fecha_aplicacion) || (['programada', 'pendiente'].includes(Estado.toLowerCase()) && Fecha_aplicacion)) {
+    return res.status(400).json({ error: 'El estado y la fecha de aplicación no coinciden.' })
+  }
   db.query(
     'INSERT INTO carnetvacunas (ID_mascota, ID_servicio, Nombre_vacuna, Lote, Fecha_aplicacion, Proxima_dosis, Estado, Observaciones) VALUES (?,?,?,?,?,?,?,?)',
     [ID_mascota, ID_servicio, Nombre_vacuna, Lote, Fecha_aplicacion, Proxima_dosis, Estado, Observaciones],
     async (err, result) => {
       if (err) return res.status(500).json({ error: err.message })
-      try {
+      const ID_carnetVacunas = result.insertId
+      db.query('INSERT INTO veterinario_carnetvacunas (ID_veterinario, ID_carnetVacunas) VALUES (?,?)', [ID_veterinario, ID_carnetVacunas], linkError => {
+        if (linkError) {
+          db.query('DELETE FROM carnetvacunas WHERE ID_carnetVacunas=?', [ID_carnetVacunas], () => {})
+          return res.status(500).json({ error: 'No se pudo guardar el profesional responsable.' })
+        }
         db.query(
-          `SELECT c.ID_usuario, m.Nombre AS Nombre_mascota
-           FROM mascota m
-           JOIN cliente c ON c.ID_cliente = m.ID_cliente
-           WHERE m.ID_mascota = ?`,
+          `SELECT c.ID_usuario, m.Nombre AS Nombre_mascota FROM mascota m
+           JOIN cliente c ON c.ID_cliente=m.ID_cliente WHERE m.ID_mascota=?`,
           [ID_mascota],
-          async (errQ, rows) => {
-            if (!errQ && rows.length > 0) {
-              const { ID_usuario, Nombre_mascota } = rows[0]
-              const fechaAplicada = Fecha_aplicacion ? ` aplicada el ${Fecha_aplicacion}` : ''
-              const proximaDosis = Proxima_dosis ? `. Próxima dosis: ${Proxima_dosis}` : ''
-              const mensaje = `💉 Vacuna "${Nombre_vacuna}" registrada para ${Nombre_mascota || 'tu mascota'}${fechaAplicada}${proximaDosis}.`
-              await crearNotificacionAutomatica(ID_usuario, mensaje, 'vacuna', 'Sistema')
+          (notifyError, rows) => {
+            if (!notifyError && rows.length && Proxima_dosis) {
+              const accion = Fecha_aplicacion ? 'aplicada' : 'programada'
+              const msg = `Vacuna "${Nombre_vacuna}" ${accion} para ${rows[0].Nombre_mascota || 'tu mascota'}. Próxima dosis/refuerzo: ${Proxima_dosis}.`
+              Promise.resolve(crearNotificacionAutomatica(rows[0].ID_usuario, msg, 'vacuna', 'Sistema')).catch(error => console.error(error.message))
             }
           }
         )
-      } catch (notifError) {
-        console.error('Error creando notificación de vacuna:', notifError.message)
-      }
-      res.json({ ID_carnetVacunas: result.insertId, ...req.body })
+        return res.status(201).json({ ID_carnetVacunas, ...req.body, Estado, ID_veterinario })
+      })
     }
   )
 })
 
-app.put('/api/vacunas/:id', verifyToken, (req, res) => {
+app.put('/api/vacunas/:id', verifyToken, verifyClinicalStaff, cargarVeterinario, authorizeVaccine, (req, res) => {
   const { Nombre_vacuna, Lote, Fecha_aplicacion, Proxima_dosis, Estado, Observaciones } = req.body
   db.query(
     'UPDATE carnetvacunas SET Nombre_vacuna=?, Lote=?, Fecha_aplicacion=?, Proxima_dosis=?, Estado=?, Observaciones=? WHERE ID_carnetVacunas=?',
@@ -879,7 +926,7 @@ app.put('/api/vacunas/:id', verifyToken, (req, res) => {
   )
 })
 
-app.delete('/api/vacunas/:id', verifyToken, (req, res) => {
+app.delete('/api/vacunas/:id', verifyToken, verifyClinicalStaff, cargarVeterinario, authorizeVaccine, (req, res) => {
   db.query('DELETE FROM carnetvacunas WHERE ID_carnetVacunas=?', [req.params.id], (err) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json({ message: 'Vacuna eliminada' })
@@ -1111,6 +1158,39 @@ app.get('/api/administradores', verifyToken, verifyAdmin, (req, res) => {
       res.json(results)
     }
   )
+})
+
+// Solo un administrador ya autenticado puede crear otra cuenta con privilegios.
+app.post('/api/administradores', verifyToken, verifyAdmin, async (req, res) => {
+  const { Nombre, Correo, Usuario, Contrasena, Cargo, Area, Permisos } = req.body
+  const nombreUsuario = typeof Usuario === 'string' ? Usuario.trim() : ''
+  if (!Nombre || !Correo || !nombreUsuario || !Contrasena) {
+    return res.status(400).json({ error: 'Nombre, correo, usuario y contraseña son obligatorios.' })
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(Correo)) return res.status(400).json({ error: 'El correo no tiene un formato válido.' })
+  if (String(Contrasena).length < 8) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres.' })
+  try {
+    const hash = await bcrypt.hash(Contrasena, SALT_ROUNDS)
+    db.query('INSERT INTO usuario (Nombre, Correo, Nombre_usuario, Contrasena, Rol) VALUES (?,?,?,?,?)',
+      [Nombre.trim(), Correo.trim().toLowerCase(), nombreUsuario, hash, 'administrador'],
+      (userError, userResult) => {
+        if (userError) return res.status(409).json({ error: 'Correo o nombre de usuario ya registrado.' })
+        const ID_usuario = userResult.insertId
+        db.query('INSERT INTO administrador (Cargo, Area, Permisos, ID_usuario) VALUES (?,?,?,?)',
+          [Cargo || 'Administrador', Area || null, Permisos || 'Gestión del sistema', ID_usuario],
+          (adminError, adminResult) => {
+            if (adminError) {
+              db.query('DELETE FROM usuario WHERE ID_usuario=?', [ID_usuario], () => {})
+              return res.status(500).json({ error: 'No se pudo crear el perfil administrador.' })
+            }
+            return res.status(201).json({ ID_administrador: adminResult.insertId, ID_usuario, Nombre: Nombre.trim(), Correo: Correo.trim().toLowerCase(), Usuario: nombreUsuario, Rol: 'administrador', Cargo: Cargo || 'Administrador', Area: Area || null, Permisos: Permisos || 'Gestión del sistema' })
+          }
+        )
+      }
+    )
+  } catch (error) {
+    return res.status(500).json({ error: 'No se pudo proteger la contraseña del administrador.' })
+  }
 })
 
 // =============================================================
