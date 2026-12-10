@@ -20,7 +20,7 @@ router.put('/:id', verifyToken, cargarVeterinario, appointmentController.updateA
 // Actualizar parcialmente (veterinario solo sus citas)
 router.patch('/:id', verifyToken, cargarVeterinario, appointmentController.patchAppointment)
 
-// Eliminar cita (solo admin)
-router.delete('/:id', verifyToken, verifyAdmin, appointmentController.deleteAppointment)
+// Cancelar cita: el controlador limita al cliente a las propias y al veterinario a las asignadas.
+router.delete('/:id', verifyToken, cargarVeterinario, appointmentController.deleteAppointment)
 
 module.exports = router

@@ -18,6 +18,9 @@ async function createUser(req, res) {
   if (!Nombre || !Correo || !Contrasena || !Rol) {
     return res.status(400).json({ error: 'Faltan campos obligatorios' })
   }
+  if (Rol !== 'cliente') {
+    return res.status(403).json({ error: 'El registro público solo permite crear cuentas de cliente.' })
+  }
   try {
     const hashedPassword = await bcrypt.hash(Contrasena, SALT_ROUNDS)
     db.query(
