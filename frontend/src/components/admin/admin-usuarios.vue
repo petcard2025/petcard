@@ -1,6 +1,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import AdminLayout from './AdminLayout.vue'
+import BuscadorLupa from '../shared/buscador-lupa.vue'
+import { sugerenciasGenericas } from '../../utils/busqueda'
 import { usuariosAPI } from '../../api'
 
 const usuarios = ref([])
@@ -37,6 +39,11 @@ const usuariosFiltrados = computed(() => {
     return coincideBusqueda && coincideRol
   })
 })
+
+// Sugerencias del buscador: nombre del usuario con su correo y rol
+const sugerenciasBusqueda = computed(() =>
+  sugerenciasGenericas(usuarios.value, u => u.Nombre, u => `${u.Correo || ''} · ${u.Rol || ''}`, '👤')
+)
 
 function badgeRol(rol) {
   if (rol === 'administrador') return 'badge badge-blue'

@@ -71,3 +71,17 @@ export const perfilAPI = {
   obtener: async () => ({ ID_usuario: 1, Nombre: 'Test', Rol: 'cliente' }),
   guardar: async (datos) => ({ ID_usuario: 1, ...datos })
 };
+
+// ---- Agregado para RF13 (gestión de usuarios del administrador) ----
+Object.assign(usuariosAPI, {
+  obtener: async () => [],
+  actualizar: async () => ({ message: 'Usuario actualizado' }),
+  eliminar: async () => ({ message: 'Usuario eliminado' })
+});
+
+// ---- Agregado para RF16 (gestión de servicios del administrador) ----
+Object.assign(serviciosAPI, {
+  crear: async (datos) => ({ ID_servicio: 20, ...datos }),
+  actualizar: async () => ({ message: 'Servicio actualizado' }),
+  eliminar: async () => ({ message: 'Servicio eliminado' })
+});

@@ -1,5 +1,6 @@
 // CONTROLADOR DE ALIMENTACION - Gestion de planes nutricionales
 const db = require('../config/database')
+const { validarPlanAlimentacion, normalizarPlanAlimentacion } = require('../utils/alimentacion-validators')
 
 // OBTENER PLANES - Admin ve todos, veterinario solo los que atendio
 async function getNutritionPlans(req, res) {
@@ -33,20 +34,26 @@ async function getNutritionPlansByPet(req, res) {
 
 // CREAR PLAN - Solo si el veterinario atendio esa mascota+servicio
 async function createNutritionPlan(req, res) {
-  const { ID_mascota, ID_servicio, Tipo_dieta, Frecuencia, Alergias, Horario, Calorias, Suplementos, Comidas, Fecha_inicio, Fecha_fin, Observaciones, Diagnostico, Revision_nutricional } = req.body
+  const error = validarPlanAlimentacion(req.body, { crear: true })
+  if (error) return res.status(400).json({ error })
+  const { Calorias, Fecha_inicio, Fecha_fin } = normalizarPlanAlimentacion(req.body)
+  const { ID_mascota, ID_servicio, Tipo_dieta, Frecuencia, Alergias, Horario, Suplementos, Comidas, Observaciones, Diagnostico, Revision_nutricional } = req.body
   db.query(
     'INSERT INTO planalimentacion (ID_mascota, ID_servicio, Tipo_dieta, Frecuencia, Alergias, Horario, Calorias, Suplementos, Comidas, Fecha_inicio, Fecha_fin, Observaciones, Diagnostico, Revision_nutricional) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     [ID_mascota, ID_servicio, Tipo_dieta, Frecuencia, Alergias, Horario, Calorias, Suplementos, Comidas, Fecha_inicio, Fecha_fin, Observaciones, Diagnostico, Revision_nutricional],
     (err, result) => {
       if (err) return res.status(500).json({ error: err.message })
-      res.json({ ID_planAlimentacion: result.insertId, ...req.body })
+      res.json({ ID_planAlimentacion: result.insertId, ...req.body, Calorias, Fecha_inicio, Fecha_fin })
     }
   )
 }
 
 // ACTUALIZAR PLAN - Solo si el veterinario atendio esa mascota+servicio
 async function updateNutritionPlan(req, res) {
-  const { Tipo_dieta, Frecuencia, Alergias, Horario, Calorias, Suplementos, Comidas, Fecha_inicio, Fecha_fin, Observaciones, Diagnostico, Revision_nutricional } = req.body
+  const error = validarPlanAlimentacion(req.body)
+  if (error) return res.status(400).json({ error })
+  const { Calorias, Fecha_inicio, Fecha_fin } = normalizarPlanAlimentacion(req.body)
+  const { Tipo_dieta, Frecuencia, Alergias, Horario, Suplementos, Comidas, Observaciones, Diagnostico, Revision_nutricional } = req.body
   db.query(
     'UPDATE planalimentacion SET Tipo_dieta=?, Frecuencia=?, Alergias=?, Horario=?, Calorias=?, Suplementos=?, Comidas=?, Fecha_inicio=?, Fecha_fin=?, Observaciones=?, Diagnostico=?, Revision_nutricional=? WHERE ID_planAlimentacion=?',
     [Tipo_dieta, Frecuencia, Alergias, Horario, Calorias, Suplementos, Comidas, Fecha_inicio, Fecha_fin, Observaciones, Diagnostico, Revision_nutricional, req.params.id],

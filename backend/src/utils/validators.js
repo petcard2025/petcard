@@ -172,6 +172,26 @@ function camposInvalidosCita(body) {
   return Object.keys(body || {}).filter((campo) => !CAMPOS_PATCH_CITA.includes(campo))
 }
 
+// ============ SERVICIOS ============
+const PRECIO_MAX = 99999999.99 // columna decimal(10,2)
+
+// Devuelve el primer error al crear/editar un servicio, o null si todo está bien.
+function validarServicio({ Nombre, Categoria, Precio } = {}) {
+  const nombre = typeof Nombre === 'string' ? Nombre.trim() : ''
+  if (nombre.length < 2 || nombre.length > 120) {
+    return 'El nombre del servicio es obligatorio (entre 2 y 120 caracteres).'
+  }
+  if (Categoria !== undefined && Categoria !== null && String(Categoria).length > 100) {
+    return 'La categoría no puede superar 100 caracteres.'
+  }
+  if (Precio !== undefined && Precio !== null && Precio !== '') {
+    const n = typeof Precio === 'number' || typeof Precio === 'string' ? Number(Precio) : NaN
+    if (Number.isNaN(n) || n < 0) return 'El precio no es válido.'
+    if (n > PRECIO_MAX) return 'El precio es demasiado alto.'
+  }
+  return null
+}
+
 module.exports = {
   normalizarTelefono,
   validarNombrePersona,
@@ -181,6 +201,7 @@ module.exports = {
   validarDireccion,
   validarRegistroCliente,
   validarMascota,
+  validarServicio,
   camposInvalidosCita,
   CAMPOS_PATCH_CITA,
   FECHA_MAX_CITA,
