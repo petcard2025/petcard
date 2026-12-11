@@ -1,12 +1,12 @@
 // Pruebas del Sistema de Notificaciones · Gestión
 // Crear (con y sin SMS), actualizar, eliminar, marcar como leída y operaciones masivas.
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../src/services/sms.service', () => ({ enviarSMS: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/src/services/sms.service', () => ({ enviarSMS: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')
-const { enviarSMS } = require('../../src/services/sms.service')
+const { enviarSMS } = require('../../../backend/src/services/sms.service')
 const { auth, mockDb, consultasQue, falla } = require('../helpers/pruebas')
 
 const INSERTAR_OK = [/INSERT INTO notificacion/, { insertId: 9 }]

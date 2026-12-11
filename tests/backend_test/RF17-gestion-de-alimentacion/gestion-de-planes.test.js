@@ -1,7 +1,7 @@
 // Pruebas de Gestión de Alimentación · Crear, editar y eliminar planes
 // Administrador: sin restricciones. Veterinario: solo mascotas+servicios que atendió. Eliminar: solo administrador.
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')

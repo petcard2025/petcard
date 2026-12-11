@@ -1,11 +1,11 @@
 // Pruebas de Gestión de Servicios · Validaciones
 // validarServicio (nombre, categoría y precio) y su uso real al crear/editar por la API.
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')
-const { validarServicio } = require('../../src/utils/validators')
+const { validarServicio } = require('../../../backend/src/utils/validators')
 const { auth, mockDb, consultasQue } = require('../helpers/pruebas')
 
 const VALIDO = { Nombre: 'Baño', Descripcion: 'Baño y secado', Categoria: 'Estética', Precio: 35000 }

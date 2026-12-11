@@ -10,6 +10,13 @@ router.get('/', verifyToken, notificationController.getNotifications)
 // Crear notificacion
 router.post('/', verifyToken, notificationController.createNotification)
 
+// Rutas fijas primero: si van despues de '/:id', Express las confunde con un id
+// Eliminar multiples notificaciones
+router.delete('/bulk', verifyToken, notificationController.deleteBulkNotifications)
+
+// Estadisticas globales
+router.get('/estadisticas', verifyToken, notificationController.getNotificationStats)
+
 // Actualizar notificacion
 router.put('/:id', verifyToken, notificationController.updateNotification)
 
@@ -31,14 +38,8 @@ router.patch('/:id/marcar-como-leida', verifyToken, notificationController.markA
 // Marcar multiples como leidas
 router.patch('/marcar-como-leidas/bulk', verifyToken, notificationController.markAllAsRead)
 
-// Eliminar multiples notificaciones
-router.delete('/bulk', verifyToken, notificationController.deleteBulkNotifications)
-
 // Eliminar todas las de un usuario
 router.delete('/usuario/:idUsuario/todas', verifyToken, notificationController.deleteAllByUser)
-
-// Estadisticas globales
-router.get('/estadisticas', verifyToken, notificationController.getNotificationStats)
 
 // Estadisticas por usuario
 router.get('/usuario/:idUsuario/estadisticas', verifyToken, notificationController.getNotificationStatsByUser)

@@ -1,7 +1,7 @@
 // Pruebas de Gestión de Servicios · Consulta pública y permisos
 // El catálogo lo puede ver cualquiera; crear, editar y eliminar es solo del administrador.
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')

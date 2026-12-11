@@ -1,11 +1,11 @@
 // Pruebas de Gestión de Alimentación · Validaciones
 // validarPlanAlimentacion, normalizarPlanAlimentacion y su uso real al crear/editar por la API (400 sin tocar la BD).
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')
-const { validarPlanAlimentacion, normalizarPlanAlimentacion, CALORIAS_MAX } = require('../../src/utils/alimentacion-validators')
+const { validarPlanAlimentacion, normalizarPlanAlimentacion, CALORIAS_MAX } = require('../../../backend/src/utils/alimentacion-validators')
 const { auth, mockDb, consultasQue } = require('../helpers/pruebas')
 
 const VALIDO = {

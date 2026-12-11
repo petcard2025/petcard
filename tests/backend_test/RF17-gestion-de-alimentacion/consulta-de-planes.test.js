@@ -1,7 +1,7 @@
 // Pruebas de Gestión de Alimentación · Consulta de planes
 // GET /api/alimentacion (según el rol) y GET /api/alimentacion/mascota/:id_mascota
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')

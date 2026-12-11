@@ -1,14 +1,14 @@
 // Pruebas del Sistema de Notificaciones · Estadísticas y envío automático
 // - GET /api/notificaciones/estadisticas y /usuario/:id/estadisticas
 // - crearNotificacionAutomatica (servicio que usan las citas y los recordatorios)
-jest.mock('../../src/config/database', () => ({ query: jest.fn() }))
-jest.mock('../../src/services/sms.service', () => ({ enviarSMS: jest.fn() }))
-jest.mock('../../mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
+jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
+jest.mock('../../../backend/src/services/sms.service', () => ({ enviarSMS: jest.fn() }))
+jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 
 const request = require('supertest')
 const app = require('../helpers/app')
-const { enviarSMS } = require('../../src/services/sms.service')
-const { crearNotificacionAutomatica } = require('../../src/services/notification.service')
+const { enviarSMS } = require('../../../backend/src/services/sms.service')
+const { crearNotificacionAutomatica } = require('../../../backend/src/services/notification.service')
 const { auth, mockDb, consultasQue, falla } = require('../helpers/pruebas')
 
 describe('Notificaciones · Estadísticas', () => {
