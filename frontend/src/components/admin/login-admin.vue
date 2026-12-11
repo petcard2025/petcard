@@ -24,7 +24,6 @@ const modalStep = ref('email')
 const message = ref('')
 
 const handleLogin = async () => {
-  console.log("ESTOY EN LOGIN ADMIN")
 
   errorMessage.value = ''
   successMessage.value = ''
@@ -46,8 +45,6 @@ const handleLogin = async () => {
 
   try {
     const response = await loginAPI.loginAdmin(correo, contrasena)
-    console.log("RESPUESTA:", response)
-console.log("ROL:", response.usuario?.Rol)
 
     if (response && response.token) {
       const rol = response.usuario.Rol?.toLowerCase()

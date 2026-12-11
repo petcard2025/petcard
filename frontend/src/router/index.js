@@ -20,7 +20,6 @@ import LoginUsuario from '../components/usuario/login-usuario.vue'
 import LoginAdmin from '../components/admin/login-admin.vue'
 import RegistroUsuario from '../components/usuario/registro-usuario.vue'
 import RegistroAdmin from '../components/admin/registro-admin.vue'
-import TestAPI from '../components/shared/test-api.vue'
 // ── Vistas del veterinario ────────────────────────────────
 import VeterinarioInicio from '../components/veterinario/veterinario-inicio.vue'
 import VeterinarioCitas from '../components/veterinario/veterinario-citas.vue'
@@ -35,7 +34,6 @@ const routes = [
   { path: '/login-admin',      component: LoginAdmin },
   { path: '/registro-usuario', component: RegistroUsuario },
   { path: '/registro-admin',   component: RegistroAdmin },
-  { path: '/test-api',         component: TestAPI },
 
   // ── Rutas privadas de usuario ────────────────────────────
   { path: '/citas',          component: Citas,          meta: { requiresAuth: true } },

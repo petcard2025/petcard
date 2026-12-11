@@ -24,8 +24,6 @@ const message = ref('')
 const isResetting = ref(false)
 
 const handleLogin = async () => {
-  console.log('📝 handleLogin llamado')
-  console.log('Datos:', formData)
 
   errorMessage.value = ''
   successMessage.value = ''
@@ -35,19 +33,15 @@ const handleLogin = async () => {
 
   if (!correo || !contrasena) {
     errorMessage.value = 'Por favor completa todos los campos.'
-    console.log('❌ Campos vacíos')
     return
   }
 
   isLoading.value = true
-  console.log('⏳ Iniciando login...')
 
   try {
-    console.log('🔗 Haciendo petición a la API')
     const data = await loginAPI.loginUsuario(correo, contrasena)
 
     if (data.message === 'Login exitoso') {
-      console.log('✅ Login exitoso')
 
       // 🆕 Guardar usuario y token en localStorage
       localStorage.setItem('petcard_usuario_actual', JSON.stringify(data.usuario))
@@ -78,7 +72,6 @@ const handleLogin = async () => {
       }
     } else {
       errorMessage.value = data.error || 'Credenciales incorrectas'
-      console.log('❌ Error:', data.error)
     }
   } catch (error) {
     errorMessage.value = error.message || 'Error al conectar con el servidor'
