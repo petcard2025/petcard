@@ -19,6 +19,11 @@ async function createUser(req, res) {
   if (!Nombre || !Correo || !Contrasena || !Rol) {
     return res.status(400).json({ error: 'Faltan campos obligatorios' })
   }
+  // El registro público solo crea clientes. Los administradores se crean con
+  // POST /api/administradores (requiere sesión de administrador).
+  if (Rol !== 'cliente') {
+    return res.status(403).json({ error: 'El registro público solo permite crear cuentas de cliente.' })
+  }
 
   // Registro de clientes: validaciones estrictas (el frontend las repite, pero aquí no se pueden saltar)
   if (Rol === 'cliente') {

@@ -10,13 +10,6 @@
     "test:coverage": "jest --coverage",
     "certs": "node generar-certs.js"
   },
-  "jest": {
-    "testEnvironment": "node",
-    "testMatch": [
-      "**/tests_LM/**/*.test.js"
-    ],
-    "forceExit": true
-  },
   "keywords": [],
   "author": "",
   "license": "ISC",

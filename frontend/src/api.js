@@ -256,5 +256,10 @@ export const authAPI = {
 
 // ========== ADMINISTRADORES ==========
 export const administradoresAPI = {
-  obtener: () => fetchAPI('/administradores')
+  obtener: () => fetchAPI('/administradores'),
+  // RF10: solo un administrador con sesión puede crear otro administrador
+  crear: (datos) => fetchAPI('/administradores', {
+    method: 'POST',
+    body: JSON.stringify(datos)
+  })
 }

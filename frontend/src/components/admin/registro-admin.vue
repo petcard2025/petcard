@@ -1,13 +1,14 @@
 <script setup>
 import { useRouter } from 'vue-router'
 import { ref, reactive } from 'vue'
-import { usuariosAPI } from '../../api'
+import { administradoresAPI } from '../../api'
 
 const router = useRouter()
 
 const formData = reactive({
   nombre: '',
   correo: '',
+  usuario: '',
   telefono: '',
   contrasena: '',
   confirm: '',
@@ -17,6 +18,8 @@ const formData = reactive({
 const errors = reactive({
   nombre: '',
   correo: '',
+  usuario: '',
+  general: '',
   telefono: '',
   contrasena: '',
   confirm: '',
@@ -53,12 +56,16 @@ const handleRegistro = async () => {
     errors.correo = 'Ingresa un correo válido.'
     valid = false
   }
+  if (!formData.usuario.trim()) {
+    errors.usuario = 'El usuario es obligatorio.'
+    valid = false
+  }
   if (!formData.telefono.trim() || !validatePhone(formData.telefono)) {
     errors.telefono = 'Ingresa un teléfono válido (solo números).'
     valid = false
   }
-  if (!formData.contrasena || formData.contrasena.length < 6) {
-    errors.contrasena = 'La contraseña debe tener al menos 6 caracteres.'
+  if (!formData.contrasena || formData.contrasena.length < 8) {
+    errors.contrasena = 'La contraseña debe tener al menos 8 caracteres.'
     valid = false
   }
   if (formData.contrasena !== formData.confirm) {
@@ -72,25 +79,29 @@ const handleRegistro = async () => {
 
   if (!valid) return
 
+  // RF10: solo un administrador con sesión iniciada puede registrar otro administrador
+  if (!localStorage.getItem('petcard_token')) {
+    errors.general = 'Debes iniciar sesión como administrador para registrar otro administrador.'
+    return
+  }
+
   isLoading.value = true
 
   try {
-    // Crear admin en la base de datos
+    // Crear admin en la base de datos (POST /api/administradores, requiere sesión de administrador)
     const nuevoAdmin = {
       Nombre: formData.nombre.trim(),
       Correo: formData.correo.trim(),
+      Usuario: formData.usuario.trim(),
       Telefono: formData.telefono.trim(),
-      Contrasena: formData.contrasena,
-      Rol: 'administrador'
+      Contrasena: formData.contrasena
     }
 
-    const response = await usuariosAPI.crear(nuevoAdmin)
-    
+    const response = await administradoresAPI.crear(nuevoAdmin)
+
     if (response && response.ID_usuario) {
+      // El administrador que lo creó sigue con su sesión: no se reemplaza petcard_admin_actual
       successMessage.value = '¡Cuenta de admin creada exitosamente! Redirigiendo...'
-      
-      // Guardar datos del admin en localStorage
-      localStorage.setItem('petcard_admin_actual', JSON.stringify(response))
 
       setTimeout(() => {
         router.push('/admin')
@@ -133,6 +144,7 @@ const irAlInicio = () => {
         <h2 class="auth-title">Crear Cuenta Admin</h2>
 
         <div class="success-banner" v-if="successMessage">{{ successMessage }}</div>
+        <div class="error" v-if="errors.general">{{ errors.general }}</div>
 
         <div class="form-group">
           <label>Nombre Completo</label>
@@ -153,6 +165,15 @@ const irAlInicio = () => {
         </div>
 
         <div class="form-group">
+          <label>Usuario</label>
+          <div class="input-group">
+            <i class="fas fa-id-badge"></i>
+            <input type="text" class="form-control" v-model="formData.usuario" placeholder="Nombre de usuario (ej. admin.ana)">
+          </div>
+          <div class="error" v-if="errors.usuario">{{ errors.usuario }}</div>
+        </div>
+
+        <div class="form-group">
           <label>Teléfono</label>
           <div class="input-group">
             <i class="fas fa-phone"></i>
@@ -165,7 +186,7 @@ const irAlInicio = () => {
           <label>Contraseña</label>
           <div class="input-group">
             <i class="fas fa-lock"></i>
-            <input type="password" class="form-control" v-model="formData.contrasena" placeholder="Mínimo 6 caracteres">
+            <input type="password" class="form-control" v-model="formData.contrasena" placeholder="Mínimo 8 caracteres">
           </div>
           <div class="error" v-if="errors.contrasena">{{ errors.contrasena }}</div>
         </div>

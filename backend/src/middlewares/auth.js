@@ -24,4 +24,13 @@ function verifyAdmin(req, res, next) {
   next()
 }
 
-module.exports = { verifyToken, verifyAdmin }
+// Los registros clínicos solo pueden ser modificados por personal veterinario
+// o administrativo. El rol cliente conserva acceso de consulta a su historial.
+function verifyClinicalStaff(req, res, next) {
+  if (!req.usuario || !['administrador', 'veterinario'].includes(req.usuario.Rol)) {
+    return res.status(403).json({ error: 'Solo un veterinario o administrador puede gestionar este registro.' })
+  }
+  next()
+}
+
+module.exports = { verifyToken, verifyAdmin, verifyClinicalStaff }
