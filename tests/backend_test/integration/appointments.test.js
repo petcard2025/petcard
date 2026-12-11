@@ -2,6 +2,11 @@ jest.mock('../../../backend/src/config/database', () => ({ query: jest.fn() }))
 jest.mock('../../../backend/mailer', () => ({ enviarCorreoRecuperacion: jest.fn() }))
 jest.mock('../../../backend/src/services/google-calendar.service', () => ({ crearEventoCalendar: jest.fn() }))
 jest.mock('../../../backend/src/services/notification.service', () => ({ crearNotificacionAutomatica: jest.fn() }))
+const mockSincronizarCita = jest.fn()
+jest.mock('../../../backend/src/services/notification-sync', () => () => ({
+  sincronizarCita: (...args) => mockSincronizarCita(...args),
+  quitar: jest.fn().mockResolvedValue({})
+}))
 
 const request = require('supertest')
 const jwt = require('jsonwebtoken')
@@ -9,6 +14,7 @@ const db = require('../../../backend/src/config/database')
 const { crearEventoCalendar } = require('../../../backend/src/services/google-calendar.service')
 const { crearNotificacionAutomatica } = require('../../../backend/src/services/notification.service')
 const app = require('../helpers/app')
+const { congelarFecha } = require('../helpers/pruebas')
 
 // ---------- Ayudas ----------
 const auth = (Rol, ID_usuario = 1) => ({
@@ -30,11 +36,16 @@ function mockDb(reglas) {
 const consultasQue = (patron) => db.query.mock.calls.filter(c => patron.test(c[0]))
 
 const PERFIL_VET = [/FROM veterinario WHERE ID_usuario/, [{ ID_veterinario: 5, Cargo: 'Veterinario', Especialidad: 'General' }]]
-const CITA_OK = { ID_cliente: 2, ID_mascota: 3, ID_servicio: 4, ID_veterinario: 5, Fecha: '2026-12-01', Hora: '09:00', Motivo: 'Control' }
+const CITA_OK = { ID_mascota: 3, ID_servicio: 4, ID_veterinario: 5, Fecha: '2026-12-01', Hora: '09:00', Motivo: 'Control' }
+
+// "Hoy" = 25/11/2026, 10:00 a. m. (Colombia): así las fechas de prueba no dependen del día en que se corran
+beforeAll(congelarFecha)
+afterAll(() => jest.useRealTimers())
 
 beforeEach(() => {
   crearEventoCalendar.mockResolvedValue('evt-123')
   crearNotificacionAutomatica.mockResolvedValue({ success: true, ID_notificacion: 1 })
+  mockSincronizarCita.mockResolvedValue({})
 })
 
 // ---------- GET /api/citas ----------
@@ -73,7 +84,14 @@ describe('GET /api/citas', () => {
     expect(res.body.error).toBe('fallo de BD')
   })
 
-  test.todo('un cliente NO debería ver las citas de otros clientes (hoy las ve todas)')
+  test('un cliente solo ve sus propias citas (filtra por su ID_usuario)', async () => {
+    mockDb([[/FROM cita ci/, [{ ID_cita: 1 }]]])
+    const res = await request(app).get('/api/citas').set(auth('cliente', 7))
+    expect(res.status).toBe(200)
+    const [sql, params] = consultasQue(/FROM cita ci/)[0]
+    expect(sql).toMatch(/WHERE c\.ID_usuario = \?/)
+    expect(params).toEqual([7])
+  })
 })
 
 // ---------- GET /api/citas/horas-ocupadas ----------
@@ -102,28 +120,32 @@ describe('GET /api/citas/horas-ocupadas', () => {
 
 // ---------- POST /api/citas ----------
 describe('POST /api/citas', () => {
-  const reglasBase = (extra = []) => [
-    ...extra,
-    [/SELECT ID_cita FROM cita/, []],
-    [/INSERT INTO cita/, { insertId: 99 }],
-    [/FROM cliente c/, [{ ID_usuario: 10, Nombre_mascota: 'Rex', Nombre_servicio: 'Vacunación' }]]
-  ]
+  // La mascota 3 pertenece al usuario 1 (el cliente que inicia sesión en estas pruebas)
+  const MASCOTA_DEL_USUARIO_1 = [/FROM mascota m\s+JOIN cliente c/, [{ ID_cliente: 2, ID_usuario: 1 }]]
+  const HORARIO_LIBRE = [/SELECT ID_cita, Hora FROM cita WHERE ID_veterinario/, []]
+  const INSERTAR_OK = [/INSERT INTO cita/, { insertId: 99 }]
+  const GUARDAR_EVENTO = [/UPDATE cita SET Google_Event_ID/, { affectedRows: 1 }]
+  const reglasBase = () => [MASCOTA_DEL_USUARIO_1, HORARIO_LIBRE, INSERTAR_OK, GUARDAR_EVENTO]
 
   test('409 si el veterinario ya tiene una cita a esa hora (y no inserta)', async () => {
-    mockDb([[/SELECT ID_cita FROM cita/, [{ ID_cita: 7 }]]])
+    mockDb([
+      MASCOTA_DEL_USUARIO_1,
+      [/SELECT ID_cita, Hora FROM cita WHERE ID_veterinario/, [{ ID_cita: 7, Hora: '09:00:00' }]],
+      INSERTAR_OK
+    ])
     const res = await request(app).post('/api/citas').set(auth('cliente')).send(CITA_OK)
     expect(res.status).toBe(409)
     expect(consultasQue(/INSERT INTO cita/)).toHaveLength(0)
   })
 
-  test('crea la cita, la notificación y el evento de Calendar', async () => {
+  test('crea la cita, sincroniza la notificación y crea el evento de Calendar', async () => {
     mockDb(reglasBase())
     const res = await request(app).post('/api/citas').set(auth('cliente')).send(CITA_OK)
 
     expect(res.status).toBe(200)
     expect(res.body.ID_cita).toBe(99)
     expect(res.body.googleEventId).toBe('evt-123')
-    expect(crearNotificacionAutomatica).toHaveBeenCalledWith(10, expect.stringMatching(/Rex/), 'cita', 'Sistema')
+    expect(mockSincronizarCita).toHaveBeenCalledWith(99)
     expect(consultasQue(/Google_Event_ID/)[0][1]).toEqual(['evt-123', 99])
   })
 
@@ -139,35 +161,58 @@ describe('POST /api/citas', () => {
   })
 
   test('si la notificación falla, la cita igual se crea', async () => {
-    crearNotificacionAutomatica.mockRejectedValue(new Error('fallo notif'))
+    mockSincronizarCita.mockRejectedValue(new Error('fallo notif'))
     mockDb(reglasBase())
     const res = await request(app).post('/api/citas').set(auth('cliente')).send(CITA_OK)
     expect(res.status).toBe(200)
     expect(res.body.ID_cita).toBe(99)
   })
 
-  test('la cita se crea aunque no se encuentre cliente/mascota/servicio para la notificación', async () => {
-    mockDb([
-      [/SELECT ID_cita FROM cita/, []],
-      [/INSERT INTO cita/, { insertId: 99 }],
-      [/FROM cliente c/, []]
-    ])
+  test('404 si la mascota no existe o está inactiva (y no inserta)', async () => {
+    mockDb([[/FROM mascota m\s+JOIN cliente c/, []], INSERTAR_OK])
     const res = await request(app).post('/api/citas').set(auth('cliente')).send(CITA_OK)
+    expect(res.status).toBe(404)
+    expect(consultasQue(/INSERT INTO cita/)).toHaveLength(0)
+  })
 
-    expect(res.status).toBe(200)
-    expect(res.body.ID_cita).toBe(99)
-    expect(crearNotificacionAutomatica).not.toHaveBeenCalled()
+  test('403 si el cliente intenta agendar para la mascota de otro (y no inserta)', async () => {
+    mockDb([[/FROM mascota m\s+JOIN cliente c/, [{ ID_cliente: 9, ID_usuario: 55 }]], INSERTAR_OK])
+    const res = await request(app).post('/api/citas').set(auth('cliente', 1)).send(CITA_OK)
+    expect(res.status).toBe(403)
+    expect(consultasQue(/INSERT INTO cita/)).toHaveLength(0)
+  })
+
+  test('403 si quien agenda es un veterinario', async () => {
+    mockDb([PERFIL_VET, ...reglasBase()])
+    const res = await request(app).post('/api/citas').set(auth('veterinario')).send(CITA_OK)
+    expect(res.status).toBe(403)
+    expect(consultasQue(/INSERT INTO cita/)).toHaveLength(0)
+  })
+
+  test('400 si faltan datos de la cita (y no inserta)', async () => {
+    mockDb(reglasBase())
+    const res = await request(app).post('/api/citas').set(auth('cliente')).send({ ID_mascota: 3 })
+    expect(res.status).toBe(400)
+    expect(consultasQue(/INSERT INTO cita/)).toHaveLength(0)
+  })
+
+  test('400 si la fecha ya pasó (y no inserta)', async () => {
+    mockDb(reglasBase())
+    const res = await request(app).post('/api/citas').set(auth('cliente')).send({ ...CITA_OK, Fecha: '2026-11-01' })
+    expect(res.status).toBe(400)
+    expect(consultasQue(/INSERT INTO cita/)).toHaveLength(0)
   })
 
   test('500 si falla la verificación de horario', async () => {
-    mockDb([[/SELECT ID_cita FROM cita/, (p, cb) => cb(new Error('fallo check'))]])
+    mockDb([MASCOTA_DEL_USUARIO_1, [/SELECT ID_cita, Hora FROM cita WHERE ID_veterinario/, (p, cb) => cb(new Error('fallo check'))]])
     const res = await request(app).post('/api/citas').set(auth('cliente')).send(CITA_OK)
     expect(res.status).toBe(500)
   })
 
   test('500 si falla el INSERT', async () => {
     mockDb([
-      [/SELECT ID_cita FROM cita/, []],
+      MASCOTA_DEL_USUARIO_1,
+      HORARIO_LIBRE,
       [/INSERT INTO cita/, (p, cb) => cb(new Error('fallo insert'))]
     ])
     const res = await request(app).post('/api/citas').set(auth('cliente')).send(CITA_OK)
@@ -178,68 +223,108 @@ describe('POST /api/citas', () => {
 
 // ---------- PUT /api/citas/:id ----------
 describe('PUT /api/citas/:id', () => {
+  const CITA_3 = { ID_cita: 3, ID_cliente: 2, ID_usuario_cliente: 1, ID_mascota: 3, ID_servicio: 4, ID_veterinario: 5, Fecha: '2026-12-01', Hora: '09:00', Estado: 'Pendiente' }
+  const BUSCAR_CITA = (filas = [CITA_3]) => [/FROM cita ci\s+JOIN cliente c ON ci\.ID_cliente = c\.ID_cliente\s+WHERE ci\.ID_cita/, filas]
+  const HORARIO_LIBRE = [/SELECT ID_cita, Hora FROM cita WHERE ID_veterinario/, []]
+  const UPDATE_OK = [/UPDATE cita SET/, { affectedRows: 1 }]
   const cambios = { ID_servicio: 4, ID_veterinario: 5, Fecha: '2026-12-02', Hora: '11:00', Motivo: 'Control', Observaciones: 'Ok' }
 
   test('admin actualiza cualquier cita', async () => {
-    mockDb([[/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([BUSCAR_CITA(), HORARIO_LIBRE, UPDATE_OK])
     const res = await request(app).put('/api/citas/3').set(auth('administrador')).send(cambios)
     expect(res.status).toBe(200)
+    expect(res.body).toEqual({ message: 'Cita actualizada' })
     expect(consultasQue(/UPDATE cita SET/)[0][1])
-      .toEqual([4, 5, '2026-12-02', '11:00', 'Control', 'Ok', '3'])
+      .toEqual([4, 5, '2026-12-02', '11:00', 'Control', 'Ok', 'Pendiente', 3])
   })
 
   test('veterinario actualiza una cita suya', async () => {
-    mockDb([PERFIL_VET, [/SELECT ID_veterinario FROM cita/, [{ ID_veterinario: 5 }]], [/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([PERFIL_VET, BUSCAR_CITA(), HORARIO_LIBRE, UPDATE_OK])
     const res = await request(app).put('/api/citas/3').set(auth('veterinario')).send(cambios)
     expect(res.status).toBe(200)
   })
 
   test('403 si el veterinario intenta editar la cita de otro (y no actualiza)', async () => {
-    mockDb([PERFIL_VET, [/SELECT ID_veterinario FROM cita/, [{ ID_veterinario: 6 }]], [/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([PERFIL_VET, BUSCAR_CITA([{ ...CITA_3, ID_veterinario: 6 }]), HORARIO_LIBRE, UPDATE_OK])
     const res = await request(app).put('/api/citas/3').set(auth('veterinario')).send(cambios)
     expect(res.status).toBe(403)
     expect(consultasQue(/UPDATE cita SET/)).toHaveLength(0)
   })
 
-  test('404 si la cita no existe (veterinario)', async () => {
-    mockDb([PERFIL_VET, [/SELECT ID_veterinario FROM cita/, []]])
+  test('404 si la cita no existe', async () => {
+    mockDb([PERFIL_VET, BUSCAR_CITA([])])
     const res = await request(app).put('/api/citas/3').set(auth('veterinario')).send(cambios)
     expect(res.status).toBe(404)
   })
 
-  test.todo('un cliente NO debería poder editar citas ajenas (hoy no hay ninguna verificación)')
+  test('409 si el nuevo horario choca con otra cita del veterinario (y no actualiza)', async () => {
+    mockDb([
+      BUSCAR_CITA(),
+      [/SELECT ID_cita, Hora FROM cita WHERE ID_veterinario/, [{ ID_cita: 8, Hora: '11:00' }]],
+      UPDATE_OK
+    ])
+    const res = await request(app).put('/api/citas/3').set(auth('administrador')).send(cambios)
+    expect(res.status).toBe(409)
+    expect(consultasQue(/UPDATE cita SET/)).toHaveLength(0)
+  })
+
+  test('un cliente NO puede editar la cita completa (403, solo puede cancelar)', async () => {
+    mockDb([BUSCAR_CITA(), HORARIO_LIBRE, UPDATE_OK])
+    const res = await request(app).put('/api/citas/3').set(auth('cliente', 1)).send(cambios)
+    expect(res.status).toBe(403)
+    expect(consultasQue(/UPDATE cita SET/)).toHaveLength(0)
+  })
 })
 
 // ---------- PATCH /api/citas/:id ----------
 describe('PATCH /api/citas/:id', () => {
+  const CITA_3 = { ID_cita: 3, ID_cliente: 2, ID_usuario_cliente: 1, ID_mascota: 3, ID_servicio: 4, ID_veterinario: 5, Fecha: '2026-12-01', Hora: '09:00', Estado: 'Pendiente' }
+  const BUSCAR_CITA = (filas = [CITA_3]) => [/FROM cita ci\s+JOIN cliente c ON ci\.ID_cliente = c\.ID_cliente\s+WHERE ci\.ID_cita/, filas]
+  const UPDATE_OK = [/UPDATE cita SET/, { affectedRows: 1 }]
+  const AVISO_VET = [/FROM veterinario v\s+JOIN mascota m/, []]
+
   test('400 si el body viene vacío', async () => {
     const res = await request(app).patch('/api/citas/3').set(auth('administrador')).send({})
     expect(res.status).toBe(400)
   })
 
   test('admin cambia el estado de una cita', async () => {
-    mockDb([[/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([BUSCAR_CITA(), UPDATE_OK, AVISO_VET])
     const res = await request(app).patch('/api/citas/3').set(auth('administrador')).send({ Estado: 'completada' })
     expect(res.status).toBe(200)
     const [sql, params] = consultasQue(/UPDATE cita SET/)[0]
     expect(sql).toBe('UPDATE cita SET Estado=? WHERE ID_cita=?')
-    expect(params).toEqual(['completada', '3'])
+    expect(params).toEqual(['Completada', 3])
   })
 
   test('403 si el veterinario intenta modificar la cita de otro', async () => {
-    mockDb([PERFIL_VET, [/SELECT ID_veterinario FROM cita/, [{ ID_veterinario: 6 }]]])
+    mockDb([PERFIL_VET, BUSCAR_CITA([{ ...CITA_3, ID_veterinario: 6 }]), UPDATE_OK])
     const res = await request(app).patch('/api/citas/3').set(auth('veterinario')).send({ Estado: 'cancelada' })
     expect(res.status).toBe(403)
+    expect(consultasQue(/UPDATE cita SET/)).toHaveLength(0)
   })
 
   test('veterinario modifica una cita suya', async () => {
-    mockDb([PERFIL_VET, [/SELECT ID_veterinario FROM cita/, [{ ID_veterinario: 5 }]], [/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([PERFIL_VET, BUSCAR_CITA(), UPDATE_OK])
     const res = await request(app).patch('/api/citas/3').set(auth('veterinario')).send({ Estado: 'completada' })
     expect(res.status).toBe(200)
   })
 
+  test('404 si la cita no existe', async () => {
+    mockDb([BUSCAR_CITA([])])
+    const res = await request(app).patch('/api/citas/3').set(auth('administrador')).send({ Estado: 'Completada' })
+    expect(res.status).toBe(404)
+  })
+
+  test('400 si el estado no es válido (y no actualiza)', async () => {
+    mockDb([BUSCAR_CITA(), UPDATE_OK])
+    const res = await request(app).patch('/api/citas/3').set(auth('administrador')).send({ Estado: 'inventado' })
+    expect(res.status).toBe(400)
+    expect(consultasQue(/UPDATE cita SET/)).toHaveLength(0)
+  })
+
   test('400 si el body trae un campo que no está permitido (y no actualiza)', async () => {
-    mockDb([[/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([UPDATE_OK])
     const res = await request(app).patch('/api/citas/3').set(auth('administrador'))
       .send({ Estado: 'Cancelada', ID_veterinario: 9 })
 
@@ -249,7 +334,7 @@ describe('PATCH /api/citas/:id', () => {
   })
 
   test('400 si el nombre del campo trae SQL (intento de inyección)', async () => {
-    mockDb([[/UPDATE cita SET/, { affectedRows: 1 }]])
+    mockDb([UPDATE_OK])
     const res = await request(app).patch('/api/citas/3').set(auth('administrador'))
       .send({ "Estado='Completada' --": 'x' })
 

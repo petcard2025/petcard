@@ -165,6 +165,13 @@ function validarFechaHoraCita(fecha, hora, ahora = ahoraColombia()) {
   return null
 }
 
+// Campos que PATCH /api/citas/:id permite cambiar (lista cerrada, para no armar SQL con
+// nombres de columna que envíe el cliente). Devuelve los campos del body que NO están permitidos.
+const CAMPOS_PATCH_CITA = ['Estado', 'Observaciones']
+function camposInvalidosCita(body) {
+  return Object.keys(body || {}).filter((campo) => !CAMPOS_PATCH_CITA.includes(campo))
+}
+
 module.exports = {
   normalizarTelefono,
   validarNombrePersona,
@@ -174,6 +181,8 @@ module.exports = {
   validarDireccion,
   validarRegistroCliente,
   validarMascota,
+  camposInvalidosCita,
+  CAMPOS_PATCH_CITA,
   FECHA_MAX_CITA,
   HORAS_CITA,
   validarFechaCita,

@@ -35,8 +35,8 @@ describe('validarMascota', () => {
 })
 
 describe('camposInvalidosCita', () => {
-  test('acepta solo campos permitidos', () => {
-    expect(camposInvalidosCita({ Estado: 'Cancelada', Hora: '10:00' })).toEqual([])
+  test('acepta solo campos permitidos (Estado y Observaciones)', () => {
+    expect(camposInvalidosCita({ Estado: 'Cancelada', Observaciones: 'Ok' })).toEqual([])
   })
   test('devuelve los campos no permitidos', () => {
     expect(camposInvalidosCita({ Estado: 'x', ID_veterinario: 1, Google_Event_ID: 'y' }))
@@ -44,5 +44,12 @@ describe('camposInvalidosCita', () => {
   })
   test('rechaza nombres de columna con SQL', () => {
     expect(camposInvalidosCita({ "Estado='x' --": 1 })).toHaveLength(1)
+  })
+  test('rechaza también Fecha y Hora (para reprogramar se usa PUT)', () => {
+    expect(camposInvalidosCita({ Fecha: '2026-12-01', Hora: '10:00' })).toEqual(['Fecha', 'Hora'])
+  })
+  test('un body vacío o indefinido no tiene campos inválidos', () => {
+    expect(camposInvalidosCita({})).toEqual([])
+    expect(camposInvalidosCita(undefined)).toEqual([])
   })
 })

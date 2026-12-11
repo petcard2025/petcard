@@ -12,7 +12,8 @@ const {
   validarHoraCita,
   validarFechaHoraCita,
   normalizarHora,
-  citaYaPaso
+  citaYaPaso,
+  camposInvalidosCita
 } = require('../utils/validators')
 
 const { crearNotificacionAutomatica } = require('../services/notification.service')
@@ -312,8 +313,8 @@ async function updateAppointment(req, res) {
 // Lista cerrada de campos: antes se armaba el SQL con los nombres que enviaba el cliente.
 async function patchAppointment(req, res) {
   try {
-    const { Estado: estadoBruto, Observaciones, ...otros } = req.body || {}
-    const extra = Object.keys(otros)
+    const { Estado: estadoBruto, Observaciones } = req.body || {}
+    const extra = camposInvalidosCita(req.body)
     if (extra.length > 0) {
       return res.status(400).json({ error: 'Campo no permitido: ' + extra.join(', ') + '. Solo se puede cambiar Estado u Observaciones.' })
     }
